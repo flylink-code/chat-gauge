@@ -89,8 +89,31 @@ const NO_CONTEXT = snap({
   sample: { model: 'gateway/example', inputTokens: 12000, outputTokens: 300, durationMs: 10000, completedAt: T0 }
 })
 const EMPTY = snap({ phase: 'empty' })
+const CODEX = snap({
+  chats: [{ id: 'codex', title: 'Codex', state: 'done', agent: 'codex' }], selected: 'codex',
+  context: { kind: 'report', usedTokens: 12000, windowTokens: 100000, model: 'example', capturedAt: T0 },
+  codexContext: {
+    scaled: false,
+    categories: [
+      { key: 'results', tokens: 5100 }, { key: 'arguments', tokens: 1700 }, { key: 'project', tokens: 1250 },
+      { key: 'skills', tokens: 1050 }, { key: 'environment', tokens: 700 }, { key: 'summary', tokens: 2200 }
+    ],
+    tools: [{ name: 'exec_command', calls: 20, tokens: 6350 }, { name: 'apply_patch', calls: 2, tokens: 450 }],
+    compactions: [{ before: 93200, after: 9500, at: T0 - 120000 }]
+  },
+  turn: { startedAt: T0 - 10000, completedAt: T0, durationMs: 10000 },
+  providerRate: {
+    scope: 'turn', outputTokens: 300, durationMs: 10000, completedAt: T0,
+    codex: {
+      effort: 'high', responses: 3, firstTokenMs: 1234,
+      turn: { input: 30000, cached: 24000, output: 300, reasoning: 157, total: 30300 },
+      thread: { input: 1234567, cached: 1000000, output: 10000, reasoning: 5000, total: 1244567 }
+    }
+  }
+})
 
 const SCENARIOS = {
+  codex: { snapshot: CODEX, byChat: { codex: CODEX } },
   detailed: { snapshot: DETAILED, byChat: { example: DETAILED, other: SWITCH_OTHER, agy: SWITCH_AGY } },
   missing: { snapshot: MISSING, byChat: { agy: MISSING } },
   'no-context': { snapshot: NO_CONTEXT, byChat: { example: NO_CONTEXT } },
@@ -688,6 +711,8 @@ const inspectScript = `(() => {
     overview: overview ? { text: textOf(overview), rect: rectOf(overview), html: overview.innerHTML.slice(0, 3000) } : null,
     metrics: metrics ? { text: textOf(metrics), rect: rectOf(metrics), html: metrics.innerHTML.slice(0, 4000) } : null,
     bodyText: norm(document.body.innerText).slice(0, 8000),
+    statusText: norm(document.querySelector('#content [role="status"]')?.innerText || ''),
+    analysis: [...document.querySelectorAll('.cg-stats')].map(table => table.textContent).join(' '),
     details,
     metricCards,
     map,
@@ -742,8 +767,14 @@ function checkCase({ scenario, theme, width, view, beforeSwitch, afterSwitch, ex
   add('no body horizontal scroll', view.bodyScrollWidth <= width + 1, `body scrollWidth ${view.bodyScrollWidth} vs ${width}`)
   add('no element past viewport', view.viewportOverflow.length === 0, view.viewportOverflow)
   add('no element past its container', view.parentOverflow.length === 0, view.parentOverflow)
-  add('#overview present', !!view.overview, view.overview ? view.overview.rect : null)
-  add('#metrics present', !!view.metrics, view.metrics ? view.metrics.rect : null)
+  if (scenario === 'empty') {
+    const emptyMessage = /No local agent chats in this workspace|当前工作区没有本机 Agent 对话|目前工作區沒有本機 Agent 對話/i
+    add('empty workspace status visible', emptyMessage.test(view.statusText) && view.bodyText.includes(view.statusText), view.statusText)
+    add('empty workspace hides usage', !view.overview && !view.metrics && !view.map, view.bodyText)
+  } else {
+    add('#overview present', !!view.overview, view.overview ? view.overview.rect : null)
+    add('#metrics present', !!view.metrics, view.metrics ? view.metrics.rect : null)
+  }
   add('#tabs present', !!view.tabs, view.tabs ? view.tabs.rect : null)
   add('no page errors', view.errors.length === 0, view.errors)
   add('gauge.get requested', view.requests.some((r) => r.name === 'gauge.get'), view.requests.map((r) => r.name))
@@ -766,6 +797,13 @@ function checkCase({ scenario, theme, width, view, beforeSwitch, afterSwitch, ex
 
   const overviewText = view.overview?.text || ''
   const metricsText = view.metrics?.text || ''
+  if (scenario === 'codex') {
+    add('Codex estimation label', /estimated categories|分类为估算值|分類為估算值/i.test(view.bodyText), view.bodyText)
+    add('Codex tool ranking and compression history', view.analysis?.includes('exec_command') && hasNumber(view.analysis, 93200) && hasNumber(view.analysis, 9500), view.analysis)
+    add('Codex first token latency', metricsText.includes('1.234 s'), metricsText)
+    add('Codex turn and thread usage', [157, 6000, 30300, 1244567].every(n => hasNumber(view.bodyText, n)), view.bodyText)
+    add('Codex effort and responses', view.bodyText.includes('high') && /\b3\b/.test(view.bodyText), view.bodyText)
+  }
   const tabItems = view.tabs?.items || []
   add('every chat has a tab', tabItems.length === expected.chatCount, `${tabItems.length} tab(s): ${tabItems.map((o) => o.text).join(' | ')}`)
   add('tabs hidden only for a single chat', view.tabs?.hidden === (expected.chatCount < 2), `hidden=${view.tabs?.hidden}, chats=${expected.chatCount}`)
@@ -834,7 +872,7 @@ function parseArgs(argv) {
   const opts = {
     widths: [260, 320, 400],
     themes: ['light', 'dark'],
-    scenarios: ['detailed', 'missing'],
+    scenarios: ['detailed', 'missing', 'codex'],
     auto: true,
     panel: null,
     json: false,
@@ -870,7 +908,7 @@ function usage() {
     '',
     '  --widths 260,320,400   panel widths in CSS px (default: all three)',
     '  --themes light,dark    explicit themes to test (default: light,dark)',
-    '  --scenario detailed,missing  scenarios (default: detailed,missing)',
+    '  --scenario detailed,missing,codex  scenarios (default: detailed,missing,codex)',
     '  --panel <path>         panel HTML (default: src/panel.html)',
     '  --height <px>          viewport height (default: 900)',
     '  --scale <n>            device pixel ratio for screenshots (default: 1)',
@@ -1086,6 +1124,7 @@ async function main() {
 }
 
 function buildExpectations(scenario, selectedId = 'example') {
+  if (scenario === 'codex') return { chatCount: 1, selected: 'codex', used: 12000, window: 100000, percent: 12, rate: 30, cache: 80, map: true, legendRows: 6 }
   if (scenario === 'detailed') {
     const byChat = {
       example: { used: 93911, window: 100000, percent: 94, rate: 13.9, cache: 96.16, map: true, legendRows: 4 },

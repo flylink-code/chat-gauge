@@ -3,11 +3,11 @@ import { status } from './format'
 import { resolveLocale } from './i18n'
 import { emptySnapshot, type Snapshot } from './protocol'
 import { findTranscript, listChats, nativeContext, nativeTurn, resolveChat } from './source'
-import { geminiUsage, providerRate } from './provider-sources'
+import { codexContext, geminiUsage, providerRate } from './provider-sources'
 import { TranscriptTail } from './tail'
 import { tokenCount } from './transcript'
 
-const sources = { listChats, nativeContext, nativeTurn, providerRate, geminiUsage, resolveChat, findTranscript, makeTail: (path: string, id: string) => new TranscriptTail(path, id) }
+const sources = { listChats, nativeContext, nativeTurn, providerRate, codexContext, geminiUsage, resolveChat, findTranscript, makeTail: (path: string, id: string) => new TranscriptTail(path, id) }
 export type Sources = Omit<typeof sources, 'makeTail'> & { makeTail: (path: string, id: string) => Pick<TranscriptTail, 'read'> }
 
 export function start(orca: OrcaWorkerApi, source: Sources, pollMs = 300, clock = () => performance.now()): () => void {
@@ -66,6 +66,10 @@ export function start(orca: OrcaWorkerApi, source: Sources, pollMs = 300, clock 
       next.context = await source.nativeContext(next.selected).catch(() => null)
       if (chat?.agent !== 'claude') {
         tail = null
+        if (chat?.agent === 'codex' && next.context?.kind === 'report') {
+          const details = await source.codexContext(next.selected, next.context).catch(() => null)
+          if (details) next.codexContext = details
+        }
         const turn = await source.nativeTurn(next.selected).catch(() => null)
         if (turn && !(next.context?.kind === 'unknown' && next.context.capturedAt >= turn.completedAt)) {
           next.turn = turn

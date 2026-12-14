@@ -10,6 +10,7 @@ test('defaults to the first chat, keeps the manual choice, and clears stale numb
   let chats = [a, b]
   let providerId = 'provider-a'
   const source: Sources = {
+    codexContext: async () => null,
     listChats: async () => chats,
     nativeContext: async (id) => id === b.id ? { kind: 'estimate', usedTokens: 12_345, windowTokens: 200_000, model: null, capturedAt: sample.completedAt } : null,
     geminiUsage: async () => null,
@@ -58,10 +59,37 @@ test('defaults to the first chat, keeps the manual choice, and clears stale numb
   } finally { await worker.deactivate() }
 })
 
+test('Codex context follows the selected chat during generation and disappears on clear', async () => {
+  let cleared = false
+  const source: Sources = {
+    listChats: async () => [{ ...a, agent: 'codex' }, b],
+    nativeContext: async () => cleared ? { kind: 'unknown', capturedAt: 2000 }
+      : { kind: 'report', capturedAt: 1000, model: null, windowTokens: 500, usedTokens: 100 },
+    codexContext: async () => ({ categories: [{ key: 'skills', tokens: 100 }], scaled: false, tools: [], compactions: [] }),
+    nativeTurn: async () => null, geminiUsage: async () => null, providerRate: async () => null,
+    resolveChat: async () => null, findTranscript: async () => null, makeTail: () => ({ read: async () => null })
+  }
+  const host = mockHost({ results: {
+    'workspace.readContext': { workspaceId: 'folder:example', branch: '', displayName: 'Example', terminals: [] }
+  } })
+  const worker = await mountWorker({ default: orca => { start(orca, source, 0) } }, { host })
+  try {
+    const first = await worker.request('gauge.get')
+    assert.equal(first.codexContext?.categories[0].key, 'skills')
+    assert.equal(first.turn, undefined)
+    const other = await worker.request('gauge.select', { id: b.id })
+    assert.equal(other.codexContext, undefined)
+    cleared = true
+    const reset = await worker.request('gauge.select', { id: a.id })
+    assert.equal(reset.codexContext, undefined)
+  } finally { await worker.deactivate() }
+})
+
 test('remembers the choice per workspace and falls back to the first chat in another one', async () => {
   const where = (id: string) => ({ workspaceId: id, branch: '', displayName: id, terminals: [] })
   const rosters: Record<string, Chat[]> = { 'folder:one': [a, b], 'folder:two': [b, a] }
   const source: Sources = {
+    codexContext: async () => null,
     listChats: async (workspace) => rosters[workspace], nativeContext: async () => null, nativeTurn: async () => null,
     geminiUsage: async () => null, providerRate: async () => null,
     resolveChat: async () => null, findTranscript: async () => null, makeTail: () => ({ read: async () => sample })
@@ -85,6 +113,7 @@ test('remembers the choice per workspace and falls back to the first chat in ano
 test('a manual choice bypasses the metric interval but not the roster interval', async () => {
   let now = 0, lists = 0, metricReads = 0
   const source: Sources = {
+    codexContext: async () => null,
     listChats: async () => { lists++; return [a, b] },
     nativeContext: async () => { metricReads++; return null }, nativeTurn: async () => null,
     geminiUsage: async () => null, providerRate: async () => null,

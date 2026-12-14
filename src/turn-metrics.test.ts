@@ -2,7 +2,7 @@ import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { assert, test } from 'orca/testing'
-import { clearTurnRateCache, readTurnRate } from './turn-metrics'
+import { clearTurnRateCache, readCodexContext, readTurnRate } from './turn-metrics'
 
 const base = 1_760_000_000
 const iso = (seconds: number) => new Date((base + seconds) * 1000).toISOString()
@@ -71,6 +71,167 @@ const piAssistant = (id: string, parentId: string, at: number, output: number, d
     role: 'assistant', content: [{ type: 'text', text: 'ok' }], stopReason, timestamp: (base + at) * 1000,
     usage: { input: 10, output, cacheRead: 0, cacheWrite: 0 },
     ...(durationMs === undefined ? {} : { durationMs })
+  }
+})
+
+const report = (usedTokens: number, at: number) => ({
+  kind: 'report' as const, usedTokens, windowTokens: 100000, model: null, capturedAt: (base + at) * 1000
+})
+const item = (payload: unknown) => ({ type: 'response_item', payload })
+const message = (text: string, role = 'user') => item({ type: 'message', role, content: [{ type: 'input_text', text }] })
+
+test('Codex context binds usage before late results, ranks retained tools and only exports counters', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'chat-gauge-context-'))
+  try {
+    const path = await writeCodex(home, [
+      { ...meta(), payload: { id: thread, base_instructions: { text: 'base' } } }, started('t1'),
+      message('# AGENTS.md private'), message('<skills_instructions>private', 'developer'),
+      message('<environment_context>private'), message('private'), message('ok', 'assistant'),
+      item({ type: 'reasoning', encrypted_content: 'x'.repeat(30000) }),
+      item({ type: 'function_call', call_id: 'private', name: 'exec_command', arguments: 'test' }),
+      response('id', 1), item({ type: 'function_call_output', call_id: 'private', output: 'private '.repeat(30) }),
+      usage(3, 10), usage(4, 10)
+    ])
+    const record = codexRecord(home)
+    const first = await readCodexContext(record, report(110, 4))
+    assert.equal(first?.categories.find(row => row.key === 'reasoning')?.tokens, 4)
+    assert.equal(first?.categories.some(row => row.key === 'results'), false)
+    assert.deepEqual(first?.tools, [{ name: 'exec_command', calls: 1, tokens: 4 }])
+    for (const key of ['skills', 'environment', 'user', 'assistant', 'project', 'system', 'other']) {
+      assert.equal(first?.categories.some(row => row.key === key), true)
+    }
+    assert.equal(await readCodexContext(record, report(110, 11)), null)
+    assert.equal(await readCodexContext(record, report(111, 4)), null)
+    const append = [item({ type: 'custom_tool_call', call_id: 'b', name: 'private', input: 'private' }), usage(8, 100)]
+    const suffix = append.map(row => JSON.stringify(row)).join('\n')
+    await appendFile(path, suffix.slice(0, -4))
+    assert.equal(await readCodexContext(record, report(200, 8)), null)
+    await appendFile(path, suffix.slice(-4) + '\n')
+    const second = await readCodexContext(record, report(200, 8))
+    assert.deepEqual(second?.tools, [{ name: 'exec_command', calls: 1, tokens: 64 }, { name: 'other', calls: 1, tokens: 4 }])
+    assert.equal(second?.categories.reduce((n, row) => n + row.tokens, 0), 200)
+    assert.equal(JSON.stringify(second).includes('private'), false)
+    assert.deepEqual(await readCodexContext(record, report(200, 8)), second)
+    assert.equal(await readCodexContext({ ...record, location: { executionHostId: 'remote' } }, report(200, 8)), null)
+  } finally {
+    clearTurnRateCache()
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('Codex compaction replaces tool history, records before/after and supports rollback without stale totals', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'chat-gauge-context-'))
+  try {
+    const compact = { type: 'compacted', timestamp: iso(5), payload: { message: 'summary', replacement_history: [message('summary').payload] } }
+    const path = await writeCodex(home, [meta(), started('a'), message('first'),
+      item({ type: 'function_call', call_id: 'old', name: 'exec_command', arguments: 'x'.repeat(1200000) }),
+      usage(3, 10), compact, usage(6, 10, 10, 20), started('b', 7), message('new'),
+      item({ type: 'custom_tool_call', call_id: 'new', name: 'apply_patch', input: 'x'.repeat(2000) }), usage(8, 20)])
+    const record = codexRecord(home)
+    const result = await readCodexContext(record, report(120, 8))
+    assert.deepEqual(result?.compactions, [{ before: 110, after: 30, at: (base + 5) * 1000 }])
+    assert.equal(result?.tools.length, 1)
+    assert.equal(result?.tools[0].name, 'apply_patch')
+    assert.equal(result?.scaled, true)
+    assert.equal(result?.categories.reduce((n, row) => n + row.tokens, 0), 120)
+    assert.equal(await readCodexContext(record, report(110, 3)), null)
+    const rollback = { type: 'event_msg', payload: { type: 'thread_rolled_back', num_turns: 1 } }
+    await appendFile(path, [rollback, usage(10, 30)].map(row => JSON.stringify(row) + '\n').join(''))
+    const restored = await readCodexContext(record, report(130, 10))
+    assert.deepEqual(restored?.tools, [])
+    assert.deepEqual(restored?.categories, [{ key: 'summary', tokens: 2 }, { key: 'other', tokens: 128 }])
+    await appendFile(path, [ { type: 'compacted', payload: {} }, usage(11, 50) ].map(row => JSON.stringify(row) + '\n').join(''))
+    assert.equal(await readCodexContext(record, report(150, 11)), null)
+  } finally {
+    clearTurnRateCache()
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+function response(id: string, index: number) {
+  const tokens = (n: number) => ({
+    input_tokens: 100 * n, cached_input_tokens: 70 * n, output_tokens: 10 * n,
+    reasoning_output_tokens: 4 * n, total_tokens: 110 * n
+  })
+  return {
+    type: 'token_usage_record', payload: {
+      thread_id: thread, turn_id: 't1', response_id: id, usage: tokens(1),
+      turn_token_usage: tokens(index), thread_token_usage: tokens(index + 10)
+    }
+  }
+}
+
+test('Codex binds response snapshots to one thread and turn without counting retries or legacy usage twice', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'chat-gauge-codex-'))
+  try {
+    const foreign = response('foreign', 5)
+    foreign.payload.thread_id = sessionId
+    const other = response('other', 7)
+    other.payload.turn_id = 't2'
+    const path = await writeCodex(home, [
+      meta(), started('t1'), { type: 'turn_context', payload: { turn_id: 't1', effort: 'high' } },
+      response('a', 1), usage(2, 10), foreign, other
+    ])
+    assert.equal(await readTurnRate(codexRecord(home)), null)
+    const end = complete('t1', 6)
+    const frames = [response('b', 2), response('a', 1), usage(4, 10, 20),
+      { ...end, payload: { ...end.payload, time_to_first_token_ms: 325 } }]
+    await appendFile(path, frames.map(frame => JSON.stringify(frame) + '\n').join(''))
+    const rate = await readTurnRate(codexRecord(home))
+    assert.equal(rate?.outputTokens, 20)
+    assert.deepEqual(rate?.codex, {
+      effort: 'high', firstTokenMs: 325, responses: 2,
+      turn: { input: 200, cached: 140, output: 20, reasoning: 8, total: 220 },
+      thread: { input: 1200, cached: 840, output: 120, reasoning: 48, total: 1320 }
+    })
+    assert.equal(rate?.decode, undefined)
+  } finally {
+    clearTurnRateCache()
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('Codex rejects gaps, impossible latency and unrecognized effort while preserving legacy timing', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'chat-gauge-codex-'))
+  try {
+    const end = complete('t1', 6)
+    await writeCodex(home, [meta(), started('t1'), { type: 'turn_context', payload: { turn_id: 't1', effort: 'private text' } },
+      response('a', 1), response('c', 3), usage(3, 32), { ...end, payload: { ...end.payload, time_to_first_token_ms: 6000 } }])
+    const rate = await readTurnRate(codexRecord(home))
+    assert.equal(rate?.outputTokens, 32)
+    assert.equal(rate?.codex, undefined)
+  } finally {
+    clearTurnRateCache()
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('Codex hides partial cumulative snapshots when a final response is missing', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'chat-gauge-codex-'))
+  try {
+    await writeCodex(home, [meta(), started('t1'), response('a', 1), usage(3, 10), usage(4, 15, 25), complete('t1', 6)])
+    const rate = await readTurnRate(codexRecord(home))
+    assert.equal(rate?.outputTokens, 25)
+    assert.equal(rate?.codex, undefined)
+  } finally {
+    clearTurnRateCache()
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('Codex accepts standalone usage records, keeping absent counters distinct from zero', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'chat-gauge-codex-'))
+  try {
+    const item = response('a', 1)
+    const tokens = { input_tokens: 100, output_tokens: 10, total_tokens: 110, cached_input_tokens: 0 }
+    await writeCodex(home, [meta(), started('t1'), {
+      ...item, payload: { ...item.payload, usage: tokens, turn_token_usage: tokens, thread_token_usage: null }
+    }, complete('t1', 6)])
+    const rate = await readTurnRate(codexRecord(home))
+    assert.deepEqual(rate?.codex, { responses: 1, turn: { input: 100, cached: 0, output: 10, reasoning: null, total: 110 } })
+  } finally {
+    clearTurnRateCache()
+    await rm(home, { recursive: true, force: true })
   }
 })
 

@@ -1,4 +1,5 @@
 import { compact, count } from './format'
+import { categoryNames } from './codex-copy'
 import type { Locale } from './i18n'
 import type { ContextCategory } from './protocol'
 import { occupiedCategories, type OccupiedCategory } from './treemap'
@@ -268,10 +269,19 @@ export function layoutChart(summary: ReportSummary, width: number, requested: Ma
   return { width: w, height, mode, total, areaTotal, areaDenominator, rects, merged, empty: rects.length === 0, windowAvailable: summary.windowAvailable }
 }
 
-const slots: ReadonlyMap<string, number> = new Map([
+const slots = new Map<string, number>([
   ['messages', 1], ['system tools', 2], ['skills', 3], ['system prompt', 4],
   ['mcp server instructions', 5], ['mcp tools', 6], ['memory files', 7]
 ])
+for (const names of Object.values(categoryNames)) {
+  const groups = [
+    [names.results], [names.arguments], [names.skills, names.user], [names.system, names.summary],
+    [names.developer, names.images], [names.project, names.definitions], [names.assistant, names.environment, names.reasoning]
+  ]
+  groups.forEach((group, index) => {
+    for (const name of group) slots.set(name.toLowerCase(), index + 1)
+  })
+}
 
 /** A category keeps its color for the life of the name; unknown names stay neutral. */
 export function colorFor(name: string): string {
@@ -597,7 +607,10 @@ export function renderMap(
       const name = element('span', 'cg-nm', entryLabel)
       const number = element('span', 'cg-num', count(entry.tokens))
       row.append(swatch, name, number)
-      if (!twoColumns) row.append(element('span', 'cg-pc', entry.percent === null ? '' : `${entry.percent.toFixed(1)}%`))
+      if (!twoColumns && entry.percent !== null) {
+        const percent = entry.percent > 0 && entry.percent < 0.05 ? '<0.1%' : `${entry.percent.toFixed(1)}%`
+        row.append(element('span', 'cg-pc', percent))
+      }
       list.append(row)
     }
     return list
