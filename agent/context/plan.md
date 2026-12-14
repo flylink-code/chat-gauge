@@ -7,13 +7,13 @@ updated: 2026-12-14
 
 ## 当前目标
 
-`feat/codex-usage` 在 `v0.3.3` 基线上新增 Codex 首 token 延迟、推理强度、响应次数、缓存命中率及本轮和会话累计用量。待真实窗口验收。支持范围见 `docs/multi-agent.md`。
+`feat/codex-context` 在 `feat/codex-usage` 上新增 Codex 上下文分类估算、工具排行和压缩历史。待 Orca 桌面窗口验收。支持范围见 `docs/multi-agent.md`。
 
 ## 最近一次验证
 
-- 2026-12-14，Windows x64，Node v24.15.0，Orca CLI 1.4.309，Codex 0.177.4。`feat/codex-usage` 基于 `b0a4986`，清单仍为 0.3.3。
-- `npm run typecheck`、`npm test`（98 项）、`npm run check`、`orca plugin validate . --json` 均通过。复现步骤见 `README.md` 的 Develop 节。
-- `node scripts/check-panel.mjs` 默认 27 组浏览器检查通过。另测 Codex 简体中文 9 组、繁体中文 260 px 深色和自动主题。截图在 `.orca/check/`，数据为合成快照。
+- 2026-12-14，Windows x64，Node v24.15.0，Orca CLI 1.4.309，Codex 0.177.4。`feat/codex-context` 基于 `5c3d4f3`，清单仍为 0.3.3。
+- `npm run typecheck`、`npm test`（101 项）、`npm run check`、`orca plugin validate . --json` 均通过。复现步骤见 `README.md` 的 Develop 节。
+- `node scripts/check-panel.mjs` 默认 27 组浏览器检查通过。另在浏览器回放本工程 Worker 快照（上报 217,181 token）和本机独立历史压缩样本（267,685 → 16,704 token）。截图在 `.orca/check/`。5 个 Codex 线程中 4 个取得构成，1 个存在多份同线程文件，跳过估算。
 - 只读复测 5 个本机 Codex 会话，3 个有宿主成功轮次，3 个均经 `providerRate` 返回五项新增字段，另外 2 个缺少可用宿主轮次。逐响应解码时长缺少可靠来源，见 `agent/context/research/codex-usage.md`。
 
 ## 发布记录

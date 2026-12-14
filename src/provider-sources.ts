@@ -3,13 +3,18 @@ import { isRecord } from './transcript'
 import type { NativeTurn } from './native-turn'
 import type { ProviderRate } from './provider-rate'
 import { readOpenCode } from './opencode-metrics'
-import { readTurnRate } from './turn-metrics'
+import { readCodexContext, readTurnRate } from './turn-metrics'
+import type { ContextSample } from './protocol'
 import { readAcpRate, readAcpUsage } from './acp-metrics'
 import { readAgyRate } from './agy-metrics'
 
 // Keep verified samples and briefly debounce missing data. Re-resolve the record so
 // resets, account changes or a new native handle immediately invalidate it.
 let cached: { key: string; rate: ProviderRate | null; until: number } | null = null
+
+export async function codexContext(chatId: string, report: ContextSample) {
+  return readCodexContext(await resolveRecord(chatId), report)
+}
 
 export async function geminiUsage(chatId: string, turn: NativeTurn) {
   const usage = await readAcpUsage(await resolveRecord(chatId))

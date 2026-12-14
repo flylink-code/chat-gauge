@@ -20,6 +20,7 @@ See local agents’ **context usage** in Orca’s status bar and right sidebar, 
 
 | Readout | Source and limitations |
 | --- | --- |
+| Codex context breakdown | Orca supplies the total. If categories are missing, the sidebar estimates them from a matching local rollout. Unclassified tokens cover the remainder. Estimates above the total scale down proportionally. Expand tool usage for retained calls and estimated tokens, or compactions for the last report before and first report after each compaction. |
 | Codex | The last completed turn shows first-token latency, reasoning effort and model response count when recorded. The usage table compares the turn with the thread through that turn. Input includes cached tokens and output includes reasoning tokens. Cache hit rate is cached input divided by all input for the turn. Repeated inputs across calls count toward usage. The context meter uses Orca’s separate report. |
 | Average throughput | Output tokens ÷ approximate request duration, including time to first token. Updates when a completed usage record arrives; not a live decode rate. If a request start cannot be inferred, throughput is unavailable. |
 | Decode speed (Antigravity) | Output tokens ÷ summed model streaming time of the last completed turn, read from agy's own conversation database. Excludes first-token wait and tool time; shown only when every call matches the transcript and streaming lasted at least 1 s. |

@@ -92,6 +92,15 @@ const EMPTY = snap({ phase: 'empty' })
 const CODEX = snap({
   chats: [{ id: 'codex', title: 'Codex', state: 'done', agent: 'codex' }], selected: 'codex',
   context: { kind: 'report', usedTokens: 12000, windowTokens: 100000, model: 'example', capturedAt: T0 },
+  codexContext: {
+    scaled: false,
+    categories: [
+      { key: 'results', tokens: 5100 }, { key: 'arguments', tokens: 1700 }, { key: 'project', tokens: 1250 },
+      { key: 'skills', tokens: 1050 }, { key: 'environment', tokens: 700 }, { key: 'summary', tokens: 2200 }
+    ],
+    tools: [{ name: 'exec_command', calls: 20, tokens: 6350 }, { name: 'apply_patch', calls: 2, tokens: 450 }],
+    compactions: [{ before: 93200, after: 9500, at: T0 - 120000 }]
+  },
   turn: { startedAt: T0 - 10000, completedAt: T0, durationMs: 10000 },
   providerRate: {
     scope: 'turn', outputTokens: 300, durationMs: 10000, completedAt: T0,
@@ -702,6 +711,7 @@ const inspectScript = `(() => {
     overview: overview ? { text: textOf(overview), rect: rectOf(overview), html: overview.innerHTML.slice(0, 3000) } : null,
     metrics: metrics ? { text: textOf(metrics), rect: rectOf(metrics), html: metrics.innerHTML.slice(0, 4000) } : null,
     bodyText: norm(document.body.innerText).slice(0, 8000),
+    analysis: [...document.querySelectorAll('.cg-stats')].map(table => table.textContent).join(' '),
     details,
     metricCards,
     map,
@@ -781,6 +791,8 @@ function checkCase({ scenario, theme, width, view, beforeSwitch, afterSwitch, ex
   const overviewText = view.overview?.text || ''
   const metricsText = view.metrics?.text || ''
   if (scenario === 'codex') {
+    add('Codex estimation label', /estimated categories|分类为估算值|分類為估算值/i.test(view.bodyText), view.bodyText)
+    add('Codex tool ranking and compression history', view.analysis?.includes('exec_command') && hasNumber(view.analysis, 93200) && hasNumber(view.analysis, 9500), view.analysis)
     add('Codex first token latency', metricsText.includes('1.234 s'), metricsText)
     add('Codex turn and thread usage', [157, 6000, 30300, 1244567].every(n => hasNumber(view.bodyText, n)), view.bodyText)
     add('Codex effort and responses', view.bodyText.includes('high') && /\b3\b/.test(view.bodyText), view.bodyText)
@@ -1105,7 +1117,7 @@ async function main() {
 }
 
 function buildExpectations(scenario, selectedId = 'example') {
-  if (scenario === 'codex') return { chatCount: 1, selected: 'codex', used: 12000, window: 100000, percent: 12, rate: 30, cache: 80 }
+  if (scenario === 'codex') return { chatCount: 1, selected: 'codex', used: 12000, window: 100000, percent: 12, rate: 30, cache: 80, map: true, legendRows: 6 }
   if (scenario === 'detailed') {
     const byChat = {
       example: { used: 93911, window: 100000, percent: 94, rate: 13.9, cache: 96.16, map: true, legendRows: 4 },

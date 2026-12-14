@@ -2,6 +2,8 @@ import { Buffer } from 'node:buffer'
 import { lstat, open, readdir, stat } from 'node:fs/promises'
 import { basename, extname, isAbsolute, join } from 'node:path'
 import type { CodexMetrics, CodexUsage, ProviderRate } from './provider-rate'
+import { analyzeRollout } from './codex-context'
+import type { ContextSample } from './protocol'
 import { isRecord, tokenCount } from './transcript'
 
 // Provider handles mirror Orca v1.4.274's persisted decode
@@ -571,6 +573,15 @@ function withLock<T>(key: string, run: () => Promise<T>): Promise<T> {
   locks.set(key, settled)
   void settled.then(() => { if (locks.get(key) === settled) locks.delete(key) })
   return tail
+}
+
+export async function readCodexContext(record: unknown, report: ContextSample) {
+  const decoded = decodeRecord(record, 'codex')
+  if (!decoded?.codexHome || report.kind !== 'report' || !report.usedTokens) return null
+  const expected = decoded.handle.nativeId
+  const path = await findRollout(decoded.codexHome, expected)
+  if (!path) return null
+  return withLock(path, () => analyzeRollout(path, expected, report))
 }
 
 async function readCodexRate(record: DecodedRecord): Promise<ProviderRate | null> {

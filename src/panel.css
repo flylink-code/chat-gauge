@@ -14,4 +14,6 @@
 .codex-usage :is(th, td) { padding: 4px 2px; text-align: end; }
 .codex-usage th:first-child { text-align: start; color: var(--muted); }
 .codex-usage tbody th { font-weight: 400; }
-.codex-usage thead, .codex-usage tbody tr:last-child { font-weight: 600; background: var(--card); }
+.codex-usage thead, .codex-usage:not(.cg-stats) tbody tr:last-child { font-weight: 600; background: var(--card); }
+.cg-estimate { margin-bottom: 6px; }
+.cg-stats tbody tr { background-image: linear-gradient(to right, color-mix(in srgb, var(--accent) 10%, transparent) var(--share, 0%), transparent 0); }

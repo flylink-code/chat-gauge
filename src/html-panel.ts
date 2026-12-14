@@ -1,6 +1,7 @@
 import { agentLabel, compact, count, metrics } from './format'
 import { contextCopy, localTimestamp, messages, resolveLocale } from './i18n'
-import { emptySnapshot, type Snapshot } from './protocol'
+import { emptySnapshot, type Snapshot, type CodexContext } from './protocol'
+import { analysisCopy, categoryNames } from './codex-copy'
 import { disposeMap, renderMap } from './html-map'
 import { codexCopy, rateCopy } from './rate-copy'
 import type { CodexUsage } from './provider-rate'
@@ -17,6 +18,40 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text?: stri
   if (text !== undefined) node.textContent = text
   return node
 }
+function contextDetails(details: CodexContext, locale: Snapshot['locale']) {
+  const copy = analysisCopy[locale]
+  const fragment = document.createDocumentFragment()
+  function group(key: string, title: string, note: string, columns: string[]) {
+    const panel = el('details', 'details')
+    panel.dataset.state = key
+    const table = el('table', 'codex-usage cg-stats')
+    const header = table.createTHead().insertRow()
+    for (const name of columns) header.append(el('th', '', name))
+    panel.append(el('summary', '', title), el('p', 'note', note), table)
+    fragment.append(panel)
+    return table.createTBody()
+  }
+  if (details.tools.length) {
+    const total = details.tools.reduce((sum, tool) => sum + tool.tokens, 0)
+    const body = group('tools', `${copy.tools} · ≈${compact(total)} tok`, copy.scope, [copy.tool, copy.calls, '≈ tok'])
+    for (const tool of details.tools) {
+      const row = body.insertRow()
+      row.append(el('th', '', tool.name === 'other' ? copy.other : tool.name), el('td', '', count(tool.calls)), el('td', '', count(tool.tokens)))
+      if (total) row.style.setProperty('--share', `${100 * tool.tokens / total}%`)
+    }
+  }
+  if (details.compactions.length) {
+    const body = group('compactions', `${copy.history} · ${details.compactions.length}`, copy.boundary, [copy.time, copy.before, copy.after])
+    for (const event of [...details.compactions].reverse()) {
+      const time = event.at ? localTimestamp(event.at, locale) : '—'
+      const row = body.insertRow()
+      row.append(el('th', '', time), el('td', '', event.before === null ? '—' : count(event.before)),
+        el('td', '', event.after === null ? '—' : count(event.after)))
+    }
+  } else fragment.append(el('p', 'note', `${copy.history} · 0`))
+  return fragment
+}
+
 function usageTable(turn: CodexUsage, thread: CodexUsage | undefined, locale: Snapshot['locale']) {
   const copy = codexCopy[locale]
   const t = messages(locale)
@@ -146,6 +181,36 @@ function paint() {
       const clock = el('section','metric'); clock.append(el('h2','',rateCopy[locale].elapsed),el('b','reading',`${(snapshot.turn.durationMs/1000).toFixed(2)} s`),el('p','note',`${rateCopy[locale].finished} · ${localTimestamp(snapshot.turn.completedAt,locale)}`)); cards.append(clock)
     }
     frag.append(cards)
+    const analysis = chat.agent === 'codex' ? snapshot.codexContext : undefined
+    const estimated = analysis?.categories.map(row => ({ name: categoryNames[locale][row.key], tokens: row.tokens }))
+    const categories = m.breakdown?.categories ?? estimated
+    if (context?.kind === 'report' && categories?.length) {
+      const section = el('section')
+      section.id = 'map-view'
+      frag.append(section)
+      if (chat.agent === 'claude' || chat.agent === 'codex') {
+        const windowTokens = m.breakdown ? context.windowTokens : m.window
+        if (!m.breakdown && windowTokens && windowTokens > context.usedTokens) {
+          categories.push({ name: 'Free space', tokens: windowTokens - context.usedTokens })
+        }
+        mountedMap = section
+        renderMap(section, { at: context.capturedAt, categories, usedTokens: context.usedTokens, windowTokens }, locale, mode, next => { mode = next; paint() })
+      } else if (m.breakdown) {
+        section.append(el('h2', '', c.breakdown))
+        for (const row of m.breakdown.categories) section.append(el('p', 'note', `${row.name}${row.deferred ? ` · ${c.deferred}` : ''}: ${count(row.tokens)}`))
+      }
+      if (m.breakdown) {
+        section.append(el('p', 'note report-at', `${m.breakdown.at === m.contextAt ? t.reported : c.previous} · ${localTimestamp(m.breakdown.at, locale)}`))
+      } else {
+        const copy = analysisCopy[locale]
+        section.prepend(el('p', 'note cg-estimate', analysis?.scaled ? copy.scaled : copy.estimate))
+      }
+      if (analysis) frag.append(contextDetails(analysis, locale))
+    } else if (m.used !== null) {
+      const note = el('aside', 'notice')
+      note.append(el('strong', '', x.noMap), el('p', 'note', agy ? c.agy : c.missing))
+      frag.append(note)
+    }
     if (codex) {
       const section = el('section', 'details')
       const list = el('dl')
@@ -155,15 +220,6 @@ function paint() {
       if (usage) section.append(usageTable(usage, codex.thread, locale))
       if (list.childElementCount || usage) frag.append(section)
     }
-    if (m.breakdown && context?.kind === 'report') {
-      const section = el('section'); section.id = 'map-view'; frag.append(section)
-      if (chat.agent === 'claude') {
-        mountedMap = section
-        renderMap(section, { ...m.breakdown, usedTokens: context.usedTokens, windowTokens: context.windowTokens }, locale, mode, next => { mode = next; paint() })
-      }
-      else { section.append(el('h2','',c.breakdown)); for (const row of m.breakdown.categories) section.append(el('p','note',`${row.name}${row.deferred ? ` · ${c.deferred}` : ''}: ${count(row.tokens)}`)) }
-      section.append(el('p','note report-at',`${m.breakdown.at === m.contextAt ? t.reported : c.previous} · ${localTimestamp(m.breakdown.at,locale)}`))
-    } else if (m.used !== null) {const note = el('aside','notice'); note.append(el('strong','',x.noMap),el('p','note',agy ? c.agy : c.missing)); frag.append(note)}
     const model = sample?.model ?? snapshot.messageUsage?.model ?? (context?.kind === 'report' ? context.model : null)
     if (sample || model || snapshot.messageUsage || snapshot.providerRate) {
       const d = el('details','details'); d.dataset.state = 'request'; const list = el('dl'); d.append(el('summary','',t.details),list)
