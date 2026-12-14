@@ -22,7 +22,7 @@ updated: 2026-12-14
 
 ## 未决项
 
-- Orca 内部 SQLite schema 与 Claude JSONL 需要跨版本复测。Codex 已验证本机数据读取，桌面窗口待验收。OpenCode 和 Pi 的本机 Chat 数据尚待验证。
+- Orca 内部 SQLite schema 与 Claude JSONL 需要跨版本复测。Codex 已验证本机数据读取和桌面窗口，见 `agent/context/plan.md`。OpenCode 和 Pi 的本机 Chat 数据尚待验证。
 
 ## 最后更新
 

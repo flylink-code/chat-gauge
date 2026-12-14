@@ -7,11 +7,12 @@ updated: 2026-12-14
 
 ## 当前目标
 
-`feat/codex-context` 在 `feat/codex-usage` 上新增 Codex 上下文分类估算、工具排行和压缩历史。待 Orca 桌面窗口验收。支持范围见 `docs/multi-agent.md`。
+`v0.4.0` 新增 Codex 上下文分类估算、工具排行和压缩历史。Orca 桌面窗口验收通过。支持范围见 `docs/multi-agent.md`。
 
 ## 最近一次验证
 
-- 2026-12-14，Windows x64，Node v24.15.0，Orca CLI 1.4.309，Codex 0.177.4。`feat/codex-context` 基于 `5c3d4f3`，清单仍为 0.3.3。
+- 2026-12-14，Windows x64，Node v24.15.0，Orca 1.4.309，Codex 0.177.4。以 `5645ebf` 加 0.4.0 版本号加载开发插件，桌面截图位于本地 `.orca/shots/rc*.png`。切换 Codex 对话后，侧栏和状态栏同步显示 13,213 token、约 1.9 tok/s。切回运行中对话后旧速率清空、用量继续刷新，整个窗口视图和工具排行均可操作。
+- 跨工作区复核成功。Claude 显示 120,230 token 和分类树图，Antigravity 显示 5,147 输出 token、3 次调用、约 137.7 tok/s 解码速度。验收后已恢复原工作区并卸载临时开发插件。
 - `npm run typecheck`、`npm test`（101 项）、`npm run check`、`orca plugin validate . --json` 均通过。复现步骤见 `README.md` 的 Develop 节。
 - `node scripts/check-panel.mjs` 默认 27 组浏览器检查通过。另在浏览器回放本工程 Worker 快照（上报 217,181 token）和本机独立历史压缩样本（267,685 → 16,704 token）。截图在 `.orca/check/`。5 个 Codex 线程中 4 个取得构成，1 个存在多份同线程文件，跳过估算。
 - 只读复测 5 个本机 Codex 会话，3 个有宿主成功轮次，3 个均经 `providerRate` 返回五项新增字段，另外 2 个缺少可用宿主轮次。逐响应解码时长缺少可靠来源，见 `agent/context/research/codex-usage.md`。
@@ -30,7 +31,7 @@ updated: 2026-12-14
 
 ## 下一步
 
-1. 获得真实窗口审批后，切换对话并核对状态栏、侧栏与所选会话。复核 Antigravity 长样本时保持工作区和会话一致，比对 `gauge.get` 与会话库的输出数及流式时长。
-2. Codex 桌面侧栏核对切换对话后本轮和会话累计的归属。OpenCode 1.x/2.x、Copilot、Pi、Gemini 原生会话逐一核对账号绑定、完成时刻与显示口径。
+1. Codex 多账号和同线程多份日志场景继续核对匹配范围。
+2. OpenCode 1.x/2.x、Copilot、Pi、Gemini 原生会话逐一核对账号绑定、完成时刻与显示口径。
 3. 其余 ACP Agent 先验证宿主窗口与轮次事实，取得同一会话的真实输出计数与计时后再增加专用速率。
 4. 社区目录收录结果待核对状态页，发布入口见 `docs/marketplace.md`。官方分类遥测 RPC 待用户决定。
