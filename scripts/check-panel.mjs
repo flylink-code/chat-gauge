@@ -711,6 +711,7 @@ const inspectScript = `(() => {
     overview: overview ? { text: textOf(overview), rect: rectOf(overview), html: overview.innerHTML.slice(0, 3000) } : null,
     metrics: metrics ? { text: textOf(metrics), rect: rectOf(metrics), html: metrics.innerHTML.slice(0, 4000) } : null,
     bodyText: norm(document.body.innerText).slice(0, 8000),
+    statusText: norm(document.querySelector('#content [role="status"]')?.innerText || ''),
     analysis: [...document.querySelectorAll('.cg-stats')].map(table => table.textContent).join(' '),
     details,
     metricCards,
@@ -766,8 +767,14 @@ function checkCase({ scenario, theme, width, view, beforeSwitch, afterSwitch, ex
   add('no body horizontal scroll', view.bodyScrollWidth <= width + 1, `body scrollWidth ${view.bodyScrollWidth} vs ${width}`)
   add('no element past viewport', view.viewportOverflow.length === 0, view.viewportOverflow)
   add('no element past its container', view.parentOverflow.length === 0, view.parentOverflow)
-  add('#overview present', !!view.overview, view.overview ? view.overview.rect : null)
-  add('#metrics present', !!view.metrics, view.metrics ? view.metrics.rect : null)
+  if (scenario === 'empty') {
+    const emptyMessage = /No local agent chats in this workspace|当前工作区没有本机 Agent 对话|目前工作區沒有本機 Agent 對話/i
+    add('empty workspace status visible', emptyMessage.test(view.statusText) && view.bodyText.includes(view.statusText), view.statusText)
+    add('empty workspace hides usage', !view.overview && !view.metrics && !view.map, view.bodyText)
+  } else {
+    add('#overview present', !!view.overview, view.overview ? view.overview.rect : null)
+    add('#metrics present', !!view.metrics, view.metrics ? view.metrics.rect : null)
+  }
   add('#tabs present', !!view.tabs, view.tabs ? view.tabs.rect : null)
   add('no page errors', view.errors.length === 0, view.errors)
   add('gauge.get requested', view.requests.some((r) => r.name === 'gauge.get'), view.requests.map((r) => r.name))
