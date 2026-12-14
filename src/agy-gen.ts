@@ -10,13 +10,11 @@ import { lstat } from 'node:fs/promises'
  * document them. Every consumer must therefore cross-check the counts and treat
  * any mismatch as "no data". Only numeric fields are read; no text leaves SQLite.
  *
- * gen_metadata.data = message { f1: call { f4: usage { f3: output_tokens },
+ * gen_metadata.data = message { f1: call { f4: usage { f2: fresh, f3: output, f5: cached },
  *   f11: Duration first_text, f12: Duration stream } }
  */
-export type GenCall = { outputTokens: number; firstTokenMs: number | null; streamMs: number | null }
-
-/** Planner calls keyed by the transcript/steps `step_index`. */
-export type GenCalls = Map<number, GenCall>
+export type CallCounts = { fresh: number | null; cached: number | null; outputTokens: number }
+export type GenCall = CallCounts & { firstTokenMs: number | null; streamMs: number | null }
 
 const MAX_BLOB_BYTES = 16 * 1024 * 1024
 const MAX_ROWS = 20_000
@@ -83,39 +81,86 @@ function durationMs(buf: Buffer | null): number | null {
 export function decodeGenCall(data: Uint8Array): GenCall | null {
   try {
     const call = message(Buffer.from(data), 1)
-    const outputTokens = integer(message(call, 4), 3)
+    const usage = message(call, 4)
+    const outputTokens = integer(usage, 3)
     if (outputTokens === null) return null
-    return { outputTokens, firstTokenMs: durationMs(message(call, 11)), streamMs: durationMs(message(call, 12)) }
+    const fresh = integer(usage, 2)
+    // Proto3 omits zero cache reads. Older records may only carry an output count.
+    const cached = integer(usage, 5) ?? (fresh === null ? null : 0)
+    return { fresh, cached, outputTokens, firstTokenMs: durationMs(message(call, 11)), streamMs: durationMs(message(call, 12)) }
   } catch {
     return null
   }
 }
 
-/**
- * Read all planner calls. The nth `steps` row of the planner step type is the nth
- * `gen_metadata` row; both counts must agree or the database is not trusted.
- */
-export async function readGenCalls(path: string): Promise<GenCalls | null> {
+function key(call: CallCounts): string | null {
+  if (call.fresh === null || call.cached === null) return null
+  return `${call.fresh}:${call.cached}:${call.outputTokens}`
+}
+
+// Extra generation rows can shift every ordinal. Only accept unique, ordered matches.
+function matchCalls(planners: number[], calls: GenCall[], steps: (CallCounts & { step: number })[], shifted: boolean): GenCall[] | null {
+  const positions = new Map(planners.map((step, index) => [step, index]))
+  if (positions.size !== planners.length || calls.length < planners.length) return null
+  const byCounts = new Map<string, number>()
+  if (shifted) {
+    for (const [index, call] of calls.entries()) {
+      const counts = key(call)
+      if (counts !== null) byCounts.set(counts, byCounts.has(counts) ? -1 : index)
+    }
+  }
+  const matched: GenCall[] = []
+  let previous = -1
+  for (const step of steps) {
+    const ordinal = positions.get(step.step)
+    if (ordinal === undefined) return null
+    const stepKey = key(step)
+    const index = shifted ? byCounts.get(stepKey ?? '') : ordinal
+    if (index === undefined || index <= previous) return null
+    const call = calls[index]
+    if (call.outputTokens !== step.outputTokens) return null
+    const callKey = key(call)
+    if (stepKey !== null && callKey !== null && stepKey !== callKey) return null
+    previous = index
+    matched.push(call)
+  }
+  return matched
+}
+
+export async function readGenCalls(path: string, steps: (CallCounts & { step: number })[]): Promise<GenCall[] | null> {
   const stat = await lstat(path).catch(() => null)
   if (!stat?.isFile() || stat.isSymbolicLink()) return null
   const { DatabaseSync } = await import('node:sqlite')
   const db = new DatabaseSync(path, { readOnly: true })
   try {
+    db.exec('BEGIN')
     const planners = db.prepare('SELECT idx FROM steps WHERE step_type = ? ORDER BY idx LIMIT ?').all(PLANNER_STEP_TYPE, MAX_ROWS + 1)
+    if (!planners.length || planners.length > MAX_ROWS) return null
+    const indices: number[] = []
+    for (const row of planners) {
+      if (typeof row.idx !== 'number' || !Number.isSafeInteger(row.idx)) return null
+      indices.push(row.idx)
+    }
     const rows = db.prepare(
       'SELECT idx, CASE WHEN length(data) <= ? THEN data ELSE NULL END AS data FROM gen_metadata ORDER BY idx LIMIT ?'
-    ).all(MAX_BLOB_BYTES, MAX_ROWS + 1)
-    if (!planners.length || planners.length !== rows.length || rows.length > MAX_ROWS) return null
-    const calls: GenCalls = new Map()
-    for (let ordinal = 0; ordinal < rows.length; ordinal++) {
-      const step = planners[ordinal].idx
-      const data = rows[ordinal].data
-      if (typeof step !== 'number' || !(data instanceof Uint8Array)) return null
-      const call = decodeGenCall(data)
-      if (!call) return null
-      calls.set(step, call)
+    ).iterate(MAX_BLOB_BYTES, MAX_ROWS + 1)
+    const calls: GenCall[] = []
+    let last = -1, rowCount = 0
+    for (const row of rows) {
+      rowCount++
+      if (rowCount > MAX_ROWS || typeof row.idx !== 'number' || row.idx <= last || !(row.data instanceof Uint8Array)) return null
+      last = row.idx
+      const call = decodeGenCall(row.data)
+      if (!call) {
+        // Observed agy placeholder: a usage message containing only field 1, no counters.
+        const usage = message(message(Buffer.from(row.data), 1), 4)
+        const entries = usage && fields(usage)
+        if (entries?.length === 1 && entries[0].num === 1) continue
+        return null
+      }
+      calls.push(call)
     }
-    return calls
+    return matchCalls(indices, calls, steps, rowCount !== indices.length)
   } finally {
     db.close()
   }

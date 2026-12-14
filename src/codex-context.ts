@@ -1,20 +1,15 @@
 import { Buffer } from 'node:buffer'
 import { open } from 'node:fs/promises'
-import type { CodexCategory, CodexContext, ContextSample } from './protocol'
+import type { ContextKey, ContextAnalysis, ContextSample } from './protocol'
 import { isRecord, tokenCount } from './transcript'
+import { estimateContext, type ContextTotals } from './context-estimate'
 
 type Row = Record<string, unknown>
-type Tool = CodexContext['tools'][number]
 type Report = Exclude<ContextSample, { kind: 'unknown' }>
 const IMAGE_TOKENS = 1844 // Codex 0.177.4 default resized image estimate, ceil(7373 / 4).
 const MAX_READ = 64 * 1024 * 1024
 const MAX_LINE = 16 * 1024 * 1024
-type Totals = {
-  categories: Partial<Record<CodexCategory, number>>
-  tools: Map<string, Tool>
-  compactions: CodexContext['compactions']
-  valid: boolean
-}
+type Totals = ContextTotals & { valid: boolean }
 
 // Only fixed tool labels cross the worker boundary. Custom names can contain private identifiers.
 const knownTools = new Set([
@@ -31,7 +26,7 @@ function toolName(value: unknown): string {
   return knownTools.has(name) ? name : 'other'
 }
 
-function messageKind(role: unknown, text: string): CodexCategory {
+function messageKind(role: unknown, text: string): ContextKey {
   if (role === 'assistant') return 'assistant'
   if (/^\s*(# AGENTS\.md\b|<user_instructions>|<project_instructions>)/i.test(text)) return 'project'
   if (/^\s*<(skills_instructions|skill)>/.test(text)) return 'skills'
@@ -67,30 +62,6 @@ function copy(state: Totals): Totals {
   }
 }
 
-function estimate(state: Totals, used: number): CodexContext {
-  const categories: CodexContext['categories'] = []
-  let sum = 0
-  for (const key of Object.keys(state.categories) as CodexCategory[]) {
-    const amount = state.categories[key] ?? 0
-    if (amount > 0) categories.push({ key, tokens: amount })
-    sum += amount
-  }
-  // Cap overshoots proportionally. Never distribute missing context among known categories.
-  const scale = sum > used ? used / sum : 1
-  let remaining = used
-  for (const row of categories) {
-    row.tokens = Math.floor(row.tokens * scale)
-    remaining -= row.tokens
-  }
-  if (remaining && scale < 1) {
-    const largest = categories.reduce((a, b) => a.tokens >= b.tokens ? a : b)
-    largest.tokens += remaining
-  } else if (remaining) categories.push({ key: 'other', tokens: remaining })
-  const tools = [...state.tools.values()].map(tool => ({ ...tool, tokens: Math.floor(tool.tokens * scale) }))
-  tools.sort((a, b) => b.tokens - a.tokens || b.calls - a.calls)
-  return { categories: categories.filter(row => row.tokens), tools, compactions: state.compactions, scaled: scale < 1 }
-}
-
 // Keep only counters, call bindings and recent usage boundaries, never the parsed messages.
 class Replay {
   private base = 0
@@ -104,7 +75,7 @@ class Replay {
   private outputLimit = Infinity
   private reasoningPending = false
 
-  private add(key: CodexCategory, amount: number) {
+  private add(key: ContextKey, amount: number) {
     const counts = this.state.categories
     counts[key] = (counts[key] ?? 0) + amount
   }
@@ -243,16 +214,16 @@ class Replay {
     }
   }
 
-  match(report: Report): CodexContext | null {
+  match(report: Report): ContextAnalysis | null {
     const match = [...this.reports].reverse().find(entry => entry.used === report.usedTokens && Math.abs(entry.at - report.capturedAt) <= 5000)
     if (!match?.state.valid || !Object.values(match.state.categories).some(amount => amount > 0)) return null
-    return estimate(match.state, match.used)
+    return estimateContext(match.state, match.used)
   }
 }
 
 let cache: { identity: string; offset: number; modified: number; replay: Replay } | undefined
 
-export async function analyzeRollout(path: string, expected: string, report: Report): Promise<CodexContext | null> {
+export async function analyzeRollout(path: string, expected: string, report: Report): Promise<ContextAnalysis | null> {
   const file = await open(path, 'r')
   try {
     const stat = await file.stat()

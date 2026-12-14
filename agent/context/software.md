@@ -16,7 +16,7 @@ updated: 2026-12-14
 - `src/source.ts` 负责工作区 Chat 枚举、会话映射和精确查找 transcript。
 - `src/codex-context.ts` 按日志增量回放 Codex 上下文，依据宿主报告时间与总量绑定快照。`Snapshot.codexContext` 仅传分类、工具汇总与压缩前后计数，`src/html-map.ts` 与 Claude 共用树图。估算与回退条件见 `docs/multi-agent.md`。
 - Codex 的 `src/turn-metrics.ts` 按响应核对整轮累计快照，向 `src/html-panel.ts` 提供 `ProviderRate.codex`。用量按最近成功轮次及截至该轮的线程累计展示，窗口占用单独取宿主报告。计时证据见 `agent/context/research/codex-usage.md`。
-- Antigravity 的 `src/agy-metrics.ts` 通过 `src/agy-gen.ts` 只读 `gen_metadata`。逐次调用的输出计数与 transcript 一致且累计流式时长至少 1 秒时，面板显示解码速度。整轮平均另算。
+- Antigravity 的 `src/agy-metrics.ts` 绑定根轮次，`src/agy-gen.ts` 核对逐次调用计时，`src/agy-history.ts` 处理连续历史和工具统计。`src/context-estimate.ts` 与 Codex 共用分类估算的总量校准逻辑。口径见 `docs/multi-agent.md`。
 - `src/context.ts` 用只读 SQL 投影选中会话主线程的上下文事实；`src/transcript.ts` 和 `src/tail.ts` 追读 Claude JSONL，`src/format.ts` 统一计量口径。
 - 状态栏与 HTML 侧栏读同一份快照。桌面侧栏从隔离框架的 `window.orca.plugin` 获取会话数据；矩形图默认按已占用分类展示，完整报告可切换整窗视图。见 `docs/ui-v2.md`。
 
@@ -26,4 +26,4 @@ updated: 2026-12-14
 
 ## 最后更新
 
-- 2026-12-14 / Codex 对照 `feat/codex-context` 源码和支持矩阵复核。
+- 2026-12-14 / Codex 对照 `feat/antigravity-0.4.1` 源码和支持矩阵复核。

@@ -76,7 +76,7 @@ test('reads a whole-turn primary output count only from the selected native sess
 
   const window = turn(t0 + 250, 3750, t0 + 4000)
   const rate = await readAgyRate(record(home), window)
-  assert.deepEqual(rate, { scope: 'turn', outputTokens: 150, durationMs: 3750, completedAt: t0 + 4000 })
+  assert.deepEqual(rate, { scope: 'turn', outputTokens: 150, durationMs: 3750, completedAt: t0 + 4000, agy: { calls: 2, model: 'synthetic/model' } })
   assert.deepEqual(await readAgySteps(record(home), window), [
     { step: 1, createdAt: t0 + 1000, outputTokens: 100, model: 'synthetic/model' },
     { step: 3, createdAt: t0 + 2000, outputTokens: 50, model: 'synthetic/model' }
@@ -125,7 +125,7 @@ test('selects the caller turn, not the newest user input in the transcript', () 
     user(t0 + 5000), planner(3, t0 + 6000, 900, { tool_calls: [{ name: 'run_command' }] }), planner(4, t0 + 7000, 900)
   ])
   const rate = await readAgyRate(record(home), turn(t0 + 250, 2750, t0 + 3000))
-  assert.deepEqual(rate, { scope: 'turn', outputTokens: 125, durationMs: 2750, completedAt: t0 + 3000 })
+  assert.deepEqual(rate, { scope: 'turn', outputTokens: 125, durationMs: 2750, completedAt: t0 + 3000, agy: { calls: 2, model: 'synthetic/model' } })
 }))
 
 test('accepts a stale non-primary RUNNING tool row but not an unfinished tail', () => fixture(async (home) => {
@@ -210,13 +210,15 @@ const varint = (value: number): number[] => {
 const field = (num: number, payload: number[]): number[] => [...varint(num * 8 + 2), ...varint(payload.length), ...payload]
 const intField = (num: number, value: number): number[] => [...varint(num * 8), ...varint(value)]
 const duration = (ms: number): number[] => [...intField(1, Math.floor(ms / 1000)), ...intField(2, (ms % 1000) * 1_000_000)]
-const genBlob = (output: number, firstMs: number | null, streamMs: number | null): Buffer => Buffer.from(field(1, [
-  ...field(4, intField(3, output)),
+const genBlob = ({ output, first: firstMs, stream: streamMs, fresh, cached, placeholder }: GenRow): Buffer => Buffer.from(field(1, [
+  ...field(4, placeholder ? intField(1, 1) : [
+    ...(fresh === undefined ? [] : intField(2, fresh)), ...intField(3, output), ...(cached ? intField(5, cached) : [])
+  ]),
   ...(firstMs === null ? [] : field(11, duration(firstMs))),
   ...(streamMs === null ? [] : field(12, duration(streamMs)))
 ]))
 
-type GenRow = { output: number; first: number | null; stream: number | null }
+type GenRow = { output: number; first: number | null; stream: number | null; fresh?: number; cached?: number; placeholder?: boolean }
 function writeDatabase(home: string, planners: readonly number[], gens: readonly GenRow[], id = nativeId) {
   const dir = join(home, 'antigravity-cli', 'conversations')
   return mkdir(dir, { recursive: true }).then(() => {
@@ -229,7 +231,7 @@ function writeDatabase(home: string, planners: readonly number[], gens: readonly
         db.prepare('INSERT INTO steps VALUES (?, 15)').run(planner)
         step++
       }
-      gens.forEach((gen, index) => db.prepare('INSERT INTO gen_metadata VALUES (?, ?, 0)').run(index, genBlob(gen.output, gen.first, gen.stream)))
+      gens.forEach((gen, index) => db.prepare('INSERT INTO gen_metadata VALUES (?, ?, 0)').run(index, genBlob(gen)))
     } finally { db.close() }
   })
 }
@@ -243,20 +245,19 @@ test('adds streaming decode speed only when every call matches the conversation 
   const rate = await readAgyRate(record(home), decodeWindow)
   assert.deepEqual(rate, {
     scope: 'turn', outputTokens: 150, durationMs: 3750, completedAt: t0 + 4000,
+    agy: { calls: 2, model: 'synthetic/model', firstTokenMs: 1500 },
     decode: { outputTokens: 150, streamMs: 2500, firstTokenMs: 1500, calls: 2 }
   })
 }))
 
 test('keeps the turn average when the conversation database is missing or disagrees', () => fixture(async (home) => {
   await writeSession(home, decodeRows)
-  const average = { scope: 'turn', outputTokens: 150, durationMs: 3750, completedAt: t0 + 4000 }
+  const average = { scope: 'turn', outputTokens: 150, durationMs: 3750, completedAt: t0 + 4000, agy: { calls: 2, model: 'synthetic/model' } }
   assert.deepEqual(await readAgyRate(record(home), decodeWindow), average)
 
   const cases: [number[], GenRow[]][] = [
     // Output count differs from the transcript.
     [[1, 3], [{ output: 100, first: 2000, stream: 2000 }, { output: 51, first: 1000, stream: 500 }]],
-    // A call without stream time cannot be averaged.
-    [[1, 3], [{ output: 100, first: 2000, stream: null }, { output: 50, first: 1000, stream: 500 }]],
     // Planner rows and timing rows disagree in number.
     [[1, 3], [{ output: 100, first: 2000, stream: 2000 }]],
     // The bound call is not among the database's planner steps.
@@ -283,5 +284,91 @@ test('omits first-token latency when no call reports one', () => fixture(async (
 test('does not report a decode speed for a sub-second stream', () => fixture(async (home) => {
   await writeSession(home, decodeRows)
   await writeDatabase(home, [1, 3], [{ output: 100, first: 2000, stream: 300 }, { output: 50, first: 1000, stream: 200 }])
-  assert.equal((await readAgyRate(record(home), decodeWindow))?.decode, undefined)
+  const rate = await readAgyRate(record(home), decodeWindow)
+  assert.equal(rate?.decode, undefined)
+  assert.equal(rate?.agy?.firstTokenMs, 1500)
+}))
+
+test('keeps latency when a call has no stream duration', () => fixture(async (home) => {
+  await writeSession(home, decodeRows)
+  await writeDatabase(home, [1, 3], [{ output: 100, first: 2000, stream: null }, { output: 50, first: 1000, stream: 500 }])
+  const rate = await readAgyRate(record(home), decodeWindow)
+  assert.equal(rate?.decode, undefined)
+  assert.equal(rate?.agy?.firstTokenMs, 1500)
+  assert.equal(rate?.outputTokens, 150)
+}))
+
+const counted = [user(t0),
+  planner(1, t0 + 1000, 50, { input_tokens: 10, cache_read_tokens: 0, tool_calls: [{ name: 'read_file', args: { path: 'private' } }] }),
+  generic(2, t0 + 1500), planner(3, t0 + 2000, 50, { input_tokens: 15, cache_read_tokens: 85, content: 'private' })]
+const early = { output: 50, fresh: 10, cached: 0, first: 200, stream: 1100 }
+const late = { output: 50, fresh: 15, cached: 85, first: 400, stream: 500 }
+const placeholder = { output: 0, first: null, stream: null, placeholder: true }
+
+test('matches shifted generation rows by unique usage triples, counting cached input once', () => fixture(async home => {
+  await writeSession(home, counted)
+  await writeDatabase(home, [1, 3], [early, placeholder, late])
+  const rate = await readAgyRate(record(home), decodeWindow)
+  assert.deepEqual(rate?.decode, { outputTokens: 100, streamMs: 1600, firstTokenMs: 300, calls: 2 })
+  assert.deepEqual(rate?.agy?.turn, { input: 110, cached: 85, output: 100, total: 210, reasoning: null })
+  assert.deepEqual(rate?.agy?.thread, rate?.agy?.turn)
+  assert.equal(rate?.agy?.lastTotal, 150)
+  assert.equal(rate?.agy?.analysis?.categories.reduce((n, row) => n + row.tokens, 0), 150)
+  assert.equal(rate?.agy?.analysis?.tools[0].name, 'read_file')
+  assert.equal(JSON.stringify(rate).includes('private'), false)
+}))
+
+test('rejects duplicate, reversed and inconsistent generation counters without losing usage', () => fixture(async home => {
+  await writeSession(home, counted)
+  for (const gens of [[early, early, late], [late, placeholder, early], [early, { ...late, cached: 84 }]]) {
+    await writeDatabase(home, [1, 3], gens)
+    const rate = await readAgyRate(record(home), decodeWindow)
+    assert.equal(rate?.decode, undefined)
+    assert.equal(rate?.agy?.turn?.total, 210)
+    await rm(join(home, 'antigravity-cli', 'conversations', `${nativeId}.db`))
+  }
+}))
+
+test('missing or truncated counters preserve the whole-turn average and never invent a cache percentage', () => fixture(async home => {
+  for (const extra of [{ input_tokens: 10 }, { input_tokens: 10, cache_read_tokens: 50, truncated_fields: ['cache_read_tokens'] }]) {
+    await writeSession(home, [user(t0), planner(1, t0 + 1000, 20, extra)])
+    const rate = await readAgyRate(record(home), decodeWindow)
+    assert.equal(rate?.outputTokens, 20)
+    assert.equal(rate?.agy?.turn, undefined)
+    assert.equal(rate?.agy?.thread, undefined)
+    assert.equal(rate?.agy?.analysis, undefined)
+  }
+}))
+
+test('tool ranking groups custom names and drops content when transcript snapshots disagree', () => fixture(async home => {
+  const rows = [user(t0), planner(1, t0 + 1000, 50, { input_tokens: 10, cache_read_tokens: 0,
+    tool_calls: [{ name: 'private', args: { key: 'private' } }, { name: 'read_file' }, { name: 'read_file' }] }), ...counted.slice(2)]
+  const logs = await writeSession(home, rows)
+  const rate = await readAgyRate(record(home), decodeWindow)
+  assert.deepEqual(rate?.agy?.analysis?.tools.map(t => [t.name, t.calls]), [['read_file', 2], ['other', 1]])
+  assert.equal(JSON.stringify(rate).includes('private'), false)
+  await writeFile(join(logs, 'transcript_full.jsonl'), text([...rows.slice(0, 3), { ...rows[3], output_tokens: 51 }]))
+  const stale = await readAgyRate(record(home), decodeWindow)
+  assert.equal(stale?.agy?.turn?.total, 210)
+  assert.equal(stale?.agy?.thread, undefined)
+  assert.equal(stale?.agy?.analysis, undefined)
+}))
+
+test('uses the full transcript after a checkpoint, retaining earlier usage but dropping earlier tools', () => fixture(async home => {
+  const prefix = [user(t0 - 5000), planner(1, t0 - 4000, 20, { input_tokens: 70, cache_read_tokens: 0, tool_calls: [{ name: 'run_command' }] }),
+    { ...generic(2, t0 - 3000), type: 'CHECKPOINT', source: 'SYSTEM' }]
+  const full = [...prefix, ...counted.map((row, index) => ({ ...row, step_index: index + 3 }))]
+  const logs = await writeSession(home, full.map(row => ({ ...row, truncated_fields: ['content'] })))
+  const path = join(logs, 'transcript_full.jsonl')
+  await writeFile(path, text(full))
+  const details = (await readAgyRate(record(home), decodeWindow))?.agy
+  assert.equal(details?.turn?.total, 210)
+  assert.equal(details?.thread?.total, 300)
+  assert.deepEqual(details?.analysis?.tools.map(t => t.name), ['read_file'])
+  assert.equal(details?.analysis?.categories.some(c => c.key === 'checkpoint'), true)
+  await writeFile(path, text(full.slice(1)))
+  const partial = (await readAgyRate(record(home), decodeWindow))?.agy
+  assert.equal(partial?.thread, undefined)
+  assert.equal(partial?.analysis, undefined)
+  assert.equal(partial?.turn?.total, 210)
 }))

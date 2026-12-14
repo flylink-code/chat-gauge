@@ -1,4 +1,25 @@
 import type { Locale } from './i18n'
+export const agyCopy = {
+  en: {
+    calls: 'Model calls', model: 'Last model', streaming: 'Model streaming time only', args: 'Args ≈ tok',
+    ranking: 'Tool calls', scope: 'Sorted by calls since the latest checkpoint or session start. Estimates cover arguments only.',
+    estimate: 'Estimated from logged steps since the latest checkpoint or session start',
+    scaled: 'Step estimates scaled to the context total',
+    unavailable: 'Context estimates need a complete log matching this turn’s final model call.'
+  },
+  'zh-CN': {
+    calls: '模型调用次数', model: '末次调用模型', streaming: '仅计模型流式输出时间', args: '参数 ≈ tok',
+    ranking: '工具调用排行', scope: '按最近检查点或会话开始以来的调用次数排序，估算量仅含工具参数。',
+    estimate: '按最近检查点或会话开始以来的日志估算', scaled: '日志分类估算已按上下文总量等比缩放',
+    unavailable: '分类估算需要与本轮末次模型调用匹配的完整日志。'
+  },
+  'zh-TW': {
+    calls: '模型呼叫次數', model: '末次呼叫模型', streaming: '僅計模型串流輸出時間', args: '參數 ≈ tok',
+    ranking: '工具呼叫排行', scope: '依最近檢查點或對話開始以來的呼叫次數排序，估算量僅含工具參數。',
+    estimate: '依最近檢查點或對話開始以來的紀錄估算', scaled: '分類估算已按上下文總量等比縮放',
+    unavailable: '分類估算需要與本輪末次模型呼叫相符的完整紀錄。'
+  }
+}
 export const codexCopy = {
   en: {
     first: 'First token latency', effort: 'Reasoning effort', responses: 'Model responses',

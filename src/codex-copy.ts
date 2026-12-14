@@ -1,18 +1,21 @@
-import type { CodexCategory } from './protocol'
+import type { ContextKey } from './protocol'
 import type { Locale } from './i18n'
 
-export const categoryNames: Record<Locale, Record<CodexCategory, string>> = {
+export const categoryNames: Record<Locale, Record<ContextKey, string>> = {
   en: {
+    checkpoint: 'Checkpoint', systemMessage: 'System messages',
     system: 'Base instructions', developer: 'Developer', project: 'Project rules', skills: 'Skills',
     environment: 'Environment', user: 'User', assistant: 'Assistant', arguments: 'Tool inputs', results: 'Tool results',
     definitions: 'Tool definitions', images: 'Images', reasoning: 'Reasoning', summary: 'Summary', other: 'Unclassified'
   },
   'zh-CN': {
+    checkpoint: '检查点', systemMessage: '系统消息',
     system: '基础指令', developer: '开发者指令', project: '工程规则', skills: '技能说明',
     environment: '环境与权限', user: '用户消息', assistant: '助手回复', arguments: '工具参数', results: '工具结果',
     definitions: '工具定义', images: '图片', reasoning: '推理', summary: '压缩摘要', other: '未分类'
   },
   'zh-TW': {
+    checkpoint: '檢查點', systemMessage: '系統訊息',
     system: '基礎指令', developer: '開發者指令', project: '專案規則', skills: '技能說明',
     environment: '環境與權限', user: '使用者訊息', assistant: '助理回覆', arguments: '工具參數', results: '工具結果',
     definitions: '工具定義', images: '圖片', reasoning: '推理', summary: '壓縮摘要', other: '未分類'

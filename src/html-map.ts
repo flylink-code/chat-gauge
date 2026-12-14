@@ -275,7 +275,7 @@ const slots = new Map<string, number>([
 ])
 for (const names of Object.values(categoryNames)) {
   const groups = [
-    [names.results], [names.arguments], [names.skills, names.user], [names.system, names.summary],
+    [names.results], [names.arguments], [names.skills, names.user], [names.system, names.systemMessage, names.summary, names.checkpoint],
     [names.developer, names.images], [names.project, names.definitions], [names.assistant, names.environment, names.reasoning]
   ]
   groups.forEach((group, index) => {

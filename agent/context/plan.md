@@ -7,9 +7,15 @@ updated: 2026-12-14
 
 ## 当前目标
 
-`v0.4.0` 新增 Codex 上下文分类估算、工具排行和压缩历史。Orca 桌面窗口验收通过。支持范围见 `docs/multi-agent.md`。
+`feat/antigravity-0.4.1` 基于 `v0.4.0`，新增 Antigravity 用量、分类估算和工具调用排行，改进逐调用计时匹配。0.4.1 待桌面验收和发布。
 
 ## 最近一次验证
+
+- 2026-12-14，Windows x64，Node 24，Orca 1.4.309。`npm run typecheck`、`npm test`（107 项）、`npm run check`、`orca plugin validate . --json` 通过。
+- `node scripts/check-panel.mjs --scenario detailed,missing,codex,antigravity,agy-stale,no-context,empty --no-screenshots` 通过 63 组检查。另用本机 Antigravity 历史快照在浏览器回放，截图在 `.orca/check/agy-history-dark-360.png`。数据覆盖见 `agent/context/research/agy-throughput.md`。
+- 桌面验收重点核对生成期间与完成后的切换、缓存命中率、工具排行及历史缺失时的降级显示。
+
+## v0.4.0 桌面验收
 
 - 2026-12-14，Windows x64，Node v24.15.0，Orca 1.4.309，Codex 0.177.4。以 `5645ebf` 加 0.4.0 版本号加载开发插件，桌面截图位于本地 `.orca/shots/rc*.png`。切换 Codex 对话后，侧栏和状态栏同步显示 13,213 token、约 1.9 tok/s。切回运行中对话后旧速率清空、用量继续刷新，整个窗口视图和工具排行均可操作。
 - 跨工作区复核成功。Claude 显示 120,230 token 和分类树图，Antigravity 显示 5,147 输出 token、3 次调用、约 137.7 tok/s 解码速度。验收后已恢复原工作区并卸载临时开发插件。
@@ -18,6 +24,8 @@ updated: 2026-12-14
 - 只读复测 5 个本机 Codex 会话，3 个有宿主成功轮次，3 个均经 `providerRate` 返回五项新增字段，另外 2 个缺少可用宿主轮次。逐响应解码时长缺少可靠来源，见 `agent/context/research/codex-usage.md`。
 
 ## 发布记录
+
+- `v0.4.0`（`7979fa7`）发布 Codex 用量统计、上下文分类估算、工具排行和压缩历史。
 
 - `v0.3.3`（`1cb1d65`）发布 Antigravity 解码速度卡片。整轮吞吐与解码速度的口径见 `README_zh.md`。
 - `v0.3.2`（`71f6edb`）合入双语插件描述、图标和截图。

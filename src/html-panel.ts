@@ -1,10 +1,10 @@
 import { agentLabel, compact, count, metrics } from './format'
 import { contextCopy, localTimestamp, messages, resolveLocale } from './i18n'
-import { emptySnapshot, type Snapshot, type CodexContext } from './protocol'
+import { emptySnapshot, type Snapshot, type ContextAnalysis } from './protocol'
 import { analysisCopy, categoryNames } from './codex-copy'
 import { disposeMap, renderMap } from './html-map'
-import { codexCopy, rateCopy } from './rate-copy'
-import type { CodexUsage } from './provider-rate'
+import { agyCopy, codexCopy, rateCopy } from './rate-copy'
+import type { TokenUsage } from './provider-rate'
 
 const extra = {
   en: { why: 'Why is this unavailable?', na: 'Unavailable', noMap: 'No category breakdown', buffer: 'Reserved for compaction', manual: 'Custom limit', failed: 'Could not switch chats.' },
@@ -18,7 +18,7 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text?: stri
   if (text !== undefined) node.textContent = text
   return node
 }
-function contextDetails(details: CodexContext, locale: Snapshot['locale']) {
+function contextDetails(details: ContextAnalysis, locale: Snapshot['locale'], agy: boolean) {
   const copy = analysisCopy[locale]
   const fragment = document.createDocumentFragment()
   function group(key: string, title: string, note: string, columns: string[]) {
@@ -33,13 +33,19 @@ function contextDetails(details: CodexContext, locale: Snapshot['locale']) {
   }
   if (details.tools.length) {
     const total = details.tools.reduce((sum, tool) => sum + tool.tokens, 0)
-    const body = group('tools', `${copy.tools} · ≈${compact(total)} tok`, copy.scope, [copy.tool, copy.calls, '≈ tok'])
+    const ranking = agy ? agyCopy[locale].ranking : copy.tools
+    const scope = agy ? agyCopy[locale].scope : copy.scope
+    const heading = agy ? `${ranking} · ${count(details.tools.reduce((sum, tool) => sum + tool.calls, 0))}` : `${ranking} · ≈${compact(total)} tok`
+    const body = group('tools', heading, scope, [copy.tool, copy.calls, agy ? agyCopy[locale].args : '≈ tok'])
+    const mostCalls = details.tools[0].calls
     for (const tool of details.tools) {
       const row = body.insertRow()
       row.append(el('th', '', tool.name === 'other' ? copy.other : tool.name), el('td', '', count(tool.calls)), el('td', '', count(tool.tokens)))
-      if (total) row.style.setProperty('--share', `${100 * tool.tokens / total}%`)
+      if (agy && mostCalls) row.style.setProperty('--share', `${100 * tool.calls / mostCalls}%`)
+      else if (total) row.style.setProperty('--share', `${100 * tool.tokens / total}%`)
     }
   }
+  if (agy) return fragment
   if (details.compactions.length) {
     const body = group('compactions', `${copy.history} · ${details.compactions.length}`, copy.boundary, [copy.time, copy.before, copy.after])
     for (const event of [...details.compactions].reverse()) {
@@ -52,7 +58,7 @@ function contextDetails(details: CodexContext, locale: Snapshot['locale']) {
   return fragment
 }
 
-function usageTable(turn: CodexUsage, thread: CodexUsage | undefined, locale: Snapshot['locale']) {
+function usageTable(turn: TokenUsage, thread: TokenUsage | undefined, locale: Snapshot['locale']) {
   const copy = codexCopy[locale]
   const t = messages(locale)
   const table = el('table', 'codex-usage')
@@ -60,7 +66,7 @@ function usageTable(turn: CodexUsage, thread: CodexUsage | undefined, locale: Sn
   header.append(el('th', '', t.tokens), el('th', '', copy.turn))
   if (thread) header.append(el('th', '', copy.thread))
   const body = table.createTBody()
-  function row(label: string, read: (usage: CodexUsage) => number | null) {
+  function row(label: string, read: (usage: TokenUsage) => number | null) {
     const values = thread ? [read(turn), read(thread)] : [read(turn)]
     if (values.every(value => value === null)) return
     const line = body.insertRow()
@@ -159,8 +165,11 @@ function paint() {
     frag.append(overview)
     const cards = el('div'); cards.id = 'metrics'
     const codex = snapshot.providerRate?.codex
+    const gravity = agy ? snapshot.providerRate?.agy : undefined
+    const provider = codex ?? gravity
+    const labels = agyCopy[locale]
     const copy = codexCopy[locale]
-    const usage = codex?.turn
+    const usage = provider?.turn
     if (usage && usage.cached !== null && usage.input > 0) {
       const card = el('section', 'metric')
       card.append(el('h2', '', c.cache), el('b', 'reading', `${(100 * usage.cached / usage.input).toFixed(1)}%`),
@@ -171,24 +180,37 @@ function paint() {
     const rate = el('section',`metric${m.rate ? '' : ' unavailable'}`); rate.append(el('h2','',t.throughput),el('b','reading',m.rate ?? x.na))
     if (m.rate) rate.append(el('p','note',m.rateNote)); else { const why = el('details'); why.dataset.state = 'rate'; why.append(el('summary','',x.why),el('p','note',agy ? c.agyRate : t.timingUnavailable)); rate.append(why) }
     cards.append(rate)
-    if (codex?.firstTokenMs !== undefined) {
+    if (m.decode) {
       const card = el('section', 'metric')
-      card.append(el('h2', '', copy.first), el('b', 'reading', `${(codex.firstTokenMs / 1000).toFixed(3)} s`))
+      const note = gravity ? labels.streaming : rateCopy[locale].decodeNote.replace('{n}', String(m.decode.calls))
+      card.append(el('h2', '', rateCopy[locale].decode), el('b', 'reading', m.decode.rate), el('p', 'note', note))
+      if (!gravity && m.decode.first) card.append(el('p', 'note', `${rateCopy[locale].firstToken}: ${m.decode.first}`))
       cards.append(card)
     }
-    if (m.decode) { const card = el('section','metric'); card.append(el('h2','',rateCopy[locale].decode),el('b','reading',m.decode.rate),el('p','note',rateCopy[locale].decodeNote.replace('{n}',String(m.decode.calls))),...(m.decode.first ? [el('p','note',`${rateCopy[locale].firstToken}: ${m.decode.first}`)] : [])); cards.append(card) }
+    if (provider?.firstTokenMs !== undefined) {
+      const card = el('section', 'metric')
+      card.append(el('h2', '', gravity ? rateCopy[locale].firstToken : copy.first), el('b', 'reading', `${(provider.firstTokenMs / 1000).toFixed(3)} s`))
+      cards.append(card)
+    }
+    if (gravity) {
+      const card = el('section', 'metric')
+      card.append(el('h2', '', labels.calls), el('b', 'reading', count(gravity.calls)), el('p', 'note', copy.turn))
+      cards.append(card)
+    }
     if (snapshot.turn) {
       const clock = el('section','metric'); clock.append(el('h2','',rateCopy[locale].elapsed),el('b','reading',`${(snapshot.turn.durationMs/1000).toFixed(2)} s`),el('p','note',`${rateCopy[locale].finished} · ${localTimestamp(snapshot.turn.completedAt,locale)}`)); cards.append(clock)
     }
     frag.append(cards)
-    const analysis = chat.agent === 'codex' ? snapshot.codexContext : undefined
+    const matched = gravity && snapshot.turn && gravity.lastTotal === m.used && context &&
+      context.capturedAt >= snapshot.turn.startedAt && context.capturedAt <= snapshot.turn.completedAt
+    const analysis = matched ? gravity.analysis : chat.agent === 'codex' ? snapshot.codexContext : undefined
     const estimated = analysis?.categories.map(row => ({ name: categoryNames[locale][row.key], tokens: row.tokens }))
     const categories = m.breakdown?.categories ?? estimated
-    if (context?.kind === 'report' && categories?.length) {
+    if (context && context.kind !== 'unknown' && categories?.length) {
       const section = el('section')
       section.id = 'map-view'
       frag.append(section)
-      if (chat.agent === 'claude' || chat.agent === 'codex') {
+      if (chat.agent === 'claude' || chat.agent === 'codex' || agy) {
         const windowTokens = m.breakdown ? context.windowTokens : m.window
         if (!m.breakdown && windowTokens && windowTokens > context.usedTokens) {
           categories.push({ name: 'Free space', tokens: windowTokens - context.usedTokens })
@@ -202,22 +224,23 @@ function paint() {
       if (m.breakdown) {
         section.append(el('p', 'note report-at', `${m.breakdown.at === m.contextAt ? t.reported : c.previous} · ${localTimestamp(m.breakdown.at, locale)}`))
       } else {
-        const copy = analysisCopy[locale]
+        const copy = agy ? labels : analysisCopy[locale]
         section.prepend(el('p', 'note cg-estimate', analysis?.scaled ? copy.scaled : copy.estimate))
       }
-      if (analysis) frag.append(contextDetails(analysis, locale))
+      if (analysis) frag.append(contextDetails(analysis, locale, agy))
     } else if (m.used !== null) {
       const note = el('aside', 'notice')
-      note.append(el('strong', '', x.noMap), el('p', 'note', agy ? c.agy : c.missing))
+      note.append(el('strong', '', x.noMap), el('p', 'note', gravity ? labels.unavailable : agy ? c.agy : c.missing))
       frag.append(note)
     }
-    if (codex) {
+    if (provider) {
       const section = el('section', 'details')
       const list = el('dl')
       section.append(el('h2', '', copy.turn), list)
-      if (codex.effort) list.append(pair(copy.effort, codex.effort))
-      if (codex.responses) list.append(pair(copy.responses, count(codex.responses)))
-      if (usage) section.append(usageTable(usage, codex.thread, locale))
+      if (gravity?.model) list.append(pair(labels.model, gravity.model))
+      if (codex?.effort) list.append(pair(copy.effort, codex.effort))
+      if (codex?.responses) list.append(pair(copy.responses, count(codex.responses)))
+      if (usage) section.append(usageTable(usage, provider.thread, locale))
       if (list.childElementCount || usage) frag.append(section)
     }
     const model = sample?.model ?? snapshot.messageUsage?.model ?? (context?.kind === 'report' ? context.model : null)

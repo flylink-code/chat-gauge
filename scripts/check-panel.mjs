@@ -112,7 +112,28 @@ const CODEX = snap({
   }
 })
 
+const AGY = snap({
+  chats: [{ ...CHATS.agy, state: 'done' }], selected: 'agy',
+  context: { kind: 'estimate', usedTokens: 12000, windowTokens: 100000, model: null, capturedAt: T0 - 100 },
+  turn: { startedAt: T0 - 10000, completedAt: T0, durationMs: 10000 },
+  providerRate: {
+    scope: 'turn', outputTokens: 300, durationMs: 10000, completedAt: T0,
+    decode: { calls: 2, outputTokens: 300, streamMs: 2500, firstTokenMs: 1234 },
+    agy: {
+      calls: 2, firstTokenMs: 1234, model: 'example-model', lastTotal: 12000,
+      turn: { input: 20000, cached: 15000, output: 300, total: 20300, reasoning: null },
+      thread: { input: 1234567, cached: 1000000, output: 10000, total: 1244567, reasoning: null },
+      analysis: {
+        scaled: false, compactions: [], tools: [{ name: 'read_file', calls: 4, tokens: 1200 }],
+        categories: [{ key: 'results', tokens: 7300 }, { key: 'arguments', tokens: 1200 }, { key: 'other', tokens: 3500 }]
+      }
+    }
+  }
+})
+const AGY_STALE = { ...AGY, context: { ...AGY.context, usedTokens: 11999 } }
 const SCENARIOS = {
+  antigravity: { snapshot: AGY, byChat: { agy: AGY } },
+  'agy-stale': { snapshot: AGY_STALE, byChat: { agy: AGY_STALE } },
   codex: { snapshot: CODEX, byChat: { codex: CODEX } },
   detailed: { snapshot: DETAILED, byChat: { example: DETAILED, other: SWITCH_OTHER, agy: SWITCH_AGY } },
   missing: { snapshot: MISSING, byChat: { agy: MISSING } },
@@ -797,6 +818,11 @@ function checkCase({ scenario, theme, width, view, beforeSwitch, afterSwitch, ex
 
   const overviewText = view.overview?.text || ''
   const metricsText = view.metrics?.text || ''
+  if (scenario === 'antigravity') {
+    add('Antigravity separate timing metrics', metricsText.includes('1.234 s') && hasRate(metricsText, 120), metricsText)
+    add('Antigravity model and usage', view.bodyText.includes('example-model') && hasNumber(view.bodyText, 20300) && hasNumber(view.bodyText, 1244567), view.bodyText)
+    add('Antigravity tool ranking', view.analysis.includes('read_file'), view.analysis)
+  }
   if (scenario === 'codex') {
     add('Codex estimation label', /estimated categories|分类为估算值|分類為估算值/i.test(view.bodyText), view.bodyText)
     add('Codex tool ranking and compression history', view.analysis?.includes('exec_command') && hasNumber(view.analysis, 93200) && hasNumber(view.analysis, 9500), view.analysis)
@@ -872,7 +898,7 @@ function parseArgs(argv) {
   const opts = {
     widths: [260, 320, 400],
     themes: ['light', 'dark'],
-    scenarios: ['detailed', 'missing', 'codex'],
+    scenarios: ['detailed', 'missing', 'codex', 'antigravity', 'agy-stale'],
     auto: true,
     panel: null,
     json: false,
@@ -908,7 +934,7 @@ function usage() {
     '',
     '  --widths 260,320,400   panel widths in CSS px (default: all three)',
     '  --themes light,dark    explicit themes to test (default: light,dark)',
-    '  --scenario detailed,missing,codex  scenarios (default: detailed,missing,codex)',
+    '  --scenario detailed,missing,codex,antigravity,agy-stale  select scenarios (default: all five listed)',
     '  --panel <path>         panel HTML (default: src/panel.html)',
     '  --height <px>          viewport height (default: 900)',
     '  --scale <n>            device pixel ratio for screenshots (default: 1)',
@@ -1124,6 +1150,8 @@ async function main() {
 }
 
 function buildExpectations(scenario, selectedId = 'example') {
+  if (scenario === 'antigravity') return { chatCount: 1, selected: 'agy', used: 12000, window: 100000, percent: 12, rate: 30, cache: 75, map: true, legendRows: 3 }
+  if (scenario === 'agy-stale') return { chatCount: 1, selected: 'agy', used: 11999, rate: 30, cache: 75, mapMissing: true }
   if (scenario === 'codex') return { chatCount: 1, selected: 'codex', used: 12000, window: 100000, percent: 12, rate: 30, cache: 80, map: true, legendRows: 6 }
   if (scenario === 'detailed') {
     const byChat = {
