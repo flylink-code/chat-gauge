@@ -1,7 +1,7 @@
 import { Buffer } from 'node:buffer'
 import { lstat, open, readdir, stat } from 'node:fs/promises'
 import { basename, extname, isAbsolute, join } from 'node:path'
-import type { ProviderRate } from './provider-rate'
+import type { CodexMetrics, CodexUsage, ProviderRate } from './provider-rate'
 import { isRecord, tokenCount } from './transcript'
 
 // Provider handles mirror Orca v1.4.274's persisted decode
@@ -260,6 +260,10 @@ const outputOf = (usage: unknown): number | null => {
 
 type CodexTurn = {
   id: string
+  effort?: string
+  firstTokenMs?: number
+  records?: { ids: Set<string>; turn: CodexUsage; thread: CodexUsage | null }
+  invalidRecords?: boolean
   startedAt: number | null
   startSeen: boolean
   usage: Set<string>
@@ -312,7 +316,50 @@ function addUsage(turn: CodexTurn, key: string, output: number): void {
   turn.output = total
 }
 
-function consumeCodexRow(parser: CodexParser, row: unknown): void {
+function codexUsage(value: unknown): CodexUsage | null {
+  if (!isRecord(value)) return null
+  const input = tokenCount(value.input_tokens)
+  const output = tokenCount(value.output_tokens)
+  const total = tokenCount(value.total_tokens)
+  if (input === null || output === null || total === null || input + output !== total) return null
+  const cached = tokenCount(value.cached_input_tokens)
+  const reasoning = tokenCount(value.reasoning_output_tokens)
+  if ((cached !== null && cached > input) || (reasoning !== null && reasoning > output)) return null
+  return { input, cached, output, reasoning, total }
+}
+
+// Each response carries cumulative snapshots. Verify the deltas before trusting the count.
+function recordResponse(turn: CodexTurn, payload: Record<string, unknown>): void {
+  const id = payload.response_id
+  const previous = turn.records
+  if (turn.invalidRecords || turn.terminalSeq) return
+  if (!isHandleField(id)) {
+    turn.invalidRecords = true
+    return
+  }
+  if (previous?.ids.has(id)) return
+  const usage = codexUsage(payload.usage)
+  const cumulative = codexUsage(payload.turn_token_usage)
+  if (!usage || !cumulative || (previous?.ids.size ?? 0) >= MAX_USAGE_KEYS) {
+    turn.invalidRecords = true
+    return
+  }
+  for (const field of ['input', 'output', 'cached', 'reasoning'] as const) {
+    const prior = previous ? previous.turn[field] : 0
+    const delta = usage[field]
+    if (prior !== null && delta !== null && cumulative[field] !== null && prior + delta !== cumulative[field]) {
+      turn.invalidRecords = true
+      return
+    }
+  }
+  const ids = previous?.ids ?? new Set<string>()
+  ids.add(id)
+  const thread = codexUsage(payload.thread_token_usage)
+  const consistent = thread && thread.input >= cumulative.input && thread.output >= cumulative.output
+  turn.records = { ids, turn: cumulative, thread: consistent ? thread : null }
+}
+
+function consumeCodexRow(parser: CodexParser, row: unknown, expected: string): void {
   if (!isRecord(row)) return
   const payload = isRecord(row.payload) ? row.payload : null
   if (!payload) return
@@ -321,7 +368,17 @@ function consumeCodexRow(parser: CodexParser, row: unknown): void {
     if (!id) return
     parser.currentTurnId = id
     parser.pending.length = 0
-    ensureTurn(parser, id).startSeen = true
+    const turn = ensureTurn(parser, id)
+    turn.startSeen = true
+    if (typeof payload.effort === 'string' && /^(none|minimal|low|medium|high|xhigh|max)$/.test(payload.effort)) {
+      turn.effort = payload.effort
+    }
+    return
+  }
+  if (row.type === 'token_usage_record') {
+    const id = turnId(payload)
+    if (!id || id !== parser.currentTurnId || typeof payload.thread_id !== 'string' || !sameId(payload.thread_id, expected)) return
+    recordResponse(ensureTurn(parser, id), payload)
     return
   }
   if (row.type !== 'event_msg') return
@@ -378,6 +435,8 @@ function consumeCodexRow(parser: CodexParser, row: unknown): void {
     if (completedAt === null || durationMs === null || durationMs <= 0) return
     turn.completedAt = completedAt
     turn.durationMs = durationMs
+    const first = tokenCount(payload.time_to_first_token_ms)
+    if (first !== null && first <= durationMs) turn.firstTokenMs = first
     return
   }
   if (type === 'turn_aborted') {
@@ -396,8 +455,22 @@ function latestCodexRate(parser: CodexParser): ProviderRate | null {
   if (!latest || latest.overflow || latest.completedAt === null || latest.durationMs === null) return null
   // A tail that began mid-turn cannot prove it saw every request in that turn.
   if (!latest.startSeen && !parser.completeFromStart) return null
-  if (latest.output <= 0 || latest.output > MAX_OUTPUT_TOKENS) return null
-  return { scope: 'turn', outputTokens: latest.output, durationMs: latest.durationMs, completedAt: latest.completedAt }
+  // A missing final response can leave an internally consistent but incomplete prefix.
+  const mismatch = latest.usage.size > 0 && latest.output !== latest.records?.turn.output
+  const records = latest.invalidRecords || mismatch ? undefined : latest.records
+  const outputTokens = records?.turn.output ?? latest.output
+  if (outputTokens <= 0 || outputTokens > MAX_OUTPUT_TOKENS) return null
+  const rate: ProviderRate = { scope: 'turn', outputTokens, durationMs: latest.durationMs, completedAt: latest.completedAt }
+  const codex: CodexMetrics = {}
+  if (latest.effort) codex.effort = latest.effort
+  if (latest.firstTokenMs !== undefined) codex.firstTokenMs = latest.firstTokenMs
+  if (records) {
+    codex.responses = records.ids.size
+    codex.turn = records.turn
+    if (records.thread) codex.thread = records.thread
+  }
+  if (Object.keys(codex).length) rate.codex = codex
+  return rate
 }
 
 function parseCodexRolloutId(name: string): { threadId: string; stamp: string } | null {
@@ -519,7 +592,7 @@ async function readCodexRate(record: DecodedRecord): Promise<ProviderRate | null
     for (const line of pumped.lines) {
       let row: unknown
       try { row = JSON.parse(line) } catch { continue }
-      consumeCodexRow(parser, row)
+      consumeCodexRow(parser, row, expected)
     }
     cacheReader(codexReaders, path, { tail: pumped.state, parser })
     return latestCodexRate(parser)

@@ -74,6 +74,93 @@ const piAssistant = (id: string, parentId: string, at: number, output: number, d
   }
 })
 
+function response(id: string, index: number) {
+  const tokens = (n: number) => ({
+    input_tokens: 100 * n, cached_input_tokens: 70 * n, output_tokens: 10 * n,
+    reasoning_output_tokens: 4 * n, total_tokens: 110 * n
+  })
+  return {
+    type: 'token_usage_record', payload: {
+      thread_id: thread, turn_id: 't1', response_id: id, usage: tokens(1),
+      turn_token_usage: tokens(index), thread_token_usage: tokens(index + 10)
+    }
+  }
+}
+
+test('Codex binds response snapshots to one thread and turn without counting retries or legacy usage twice', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'chat-gauge-codex-'))
+  try {
+    const foreign = response('foreign', 5)
+    foreign.payload.thread_id = sessionId
+    const other = response('other', 7)
+    other.payload.turn_id = 't2'
+    const path = await writeCodex(home, [
+      meta(), started('t1'), { type: 'turn_context', payload: { turn_id: 't1', effort: 'high' } },
+      response('a', 1), usage(2, 10), foreign, other
+    ])
+    assert.equal(await readTurnRate(codexRecord(home)), null)
+    const end = complete('t1', 6)
+    const frames = [response('b', 2), response('a', 1), usage(4, 10, 20),
+      { ...end, payload: { ...end.payload, time_to_first_token_ms: 325 } }]
+    await appendFile(path, frames.map(frame => JSON.stringify(frame) + '\n').join(''))
+    const rate = await readTurnRate(codexRecord(home))
+    assert.equal(rate?.outputTokens, 20)
+    assert.deepEqual(rate?.codex, {
+      effort: 'high', firstTokenMs: 325, responses: 2,
+      turn: { input: 200, cached: 140, output: 20, reasoning: 8, total: 220 },
+      thread: { input: 1200, cached: 840, output: 120, reasoning: 48, total: 1320 }
+    })
+    assert.equal(rate?.decode, undefined)
+  } finally {
+    clearTurnRateCache()
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('Codex rejects gaps, impossible latency and unrecognized effort while preserving legacy timing', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'chat-gauge-codex-'))
+  try {
+    const end = complete('t1', 6)
+    await writeCodex(home, [meta(), started('t1'), { type: 'turn_context', payload: { turn_id: 't1', effort: 'private text' } },
+      response('a', 1), response('c', 3), usage(3, 32), { ...end, payload: { ...end.payload, time_to_first_token_ms: 6000 } }])
+    const rate = await readTurnRate(codexRecord(home))
+    assert.equal(rate?.outputTokens, 32)
+    assert.equal(rate?.codex, undefined)
+  } finally {
+    clearTurnRateCache()
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('Codex hides partial cumulative snapshots when a final response is missing', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'chat-gauge-codex-'))
+  try {
+    await writeCodex(home, [meta(), started('t1'), response('a', 1), usage(3, 10), usage(4, 15, 25), complete('t1', 6)])
+    const rate = await readTurnRate(codexRecord(home))
+    assert.equal(rate?.outputTokens, 25)
+    assert.equal(rate?.codex, undefined)
+  } finally {
+    clearTurnRateCache()
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('Codex accepts standalone usage records, keeping absent counters distinct from zero', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'chat-gauge-codex-'))
+  try {
+    const item = response('a', 1)
+    const tokens = { input_tokens: 100, output_tokens: 10, total_tokens: 110, cached_input_tokens: 0 }
+    await writeCodex(home, [meta(), started('t1'), {
+      ...item, payload: { ...item.payload, usage: tokens, turn_token_usage: tokens, thread_token_usage: null }
+    }, complete('t1', 6)])
+    const rate = await readTurnRate(codexRecord(home))
+    assert.deepEqual(rate?.codex, { responses: 1, turn: { input: 100, cached: 0, output: 10, reasoning: null, total: 110 } })
+  } finally {
+    clearTurnRateCache()
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
 test('Codex sums deduplicated request output for the latest completed turn', async () => {
   const home = await mkdtemp(join(tmpdir(), 'chat-gauge-codex-'))
   try {

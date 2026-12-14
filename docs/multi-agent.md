@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | Claude Code | 已完成请求的输出 / 请求耗时（含首 token 等待）；缓存与上下文构成 | 合成测试、本机 Chat |
 | Antigravity（agy） | 可唯一匹配的根轮次：主模型各步输出之和 / Orca 整轮耗时；不含子 Agent，不是解码速度；另在 `gen_metadata` 逐调用核对一致时显示「解码速度」（仅流式时长，见 `agy-context-plugin.md`） | 合成测试、本机历史，见 [证据和限制](../agent/context/research/agy-throughput.md) |
-| Codex | 已完成 rollout 轮次的输出 / 轮次耗时 | 合成测试 |
+| Codex | 整轮输出 / 轮次耗时，首 token 延迟、推理强度、响应次数、缓存命中率、本轮和会话累计用量。旧日志可沿用 `token_count` 计算整轮平均 | 合成测试、本机原生 Chat 数据链路、合成侧栏，见[用量与计时](../agent/context/research/codex-usage.md) |
 | OpenCode、OpenCode 2 | 选中账号和会话 SQLite 的已完成 assistant 消息：输出 / 消息耗时 | 两版及迁移、托管账号均有合成测试 |
 | GitHub Copilot | 根会话完成调用的输出与耗时，排除子 Agent；状态提示按消息平均标注 | 合成测试；本机 CLI 记录字段已核对，未验证 Orca 端到端 |
 | Pi | 当前分支已完成 assistant 消息**显式提供时长**才出速率；只有时间戳不推算 | 合成测试；不保证标准 Pi 日志含时长 |

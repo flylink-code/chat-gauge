@@ -14,13 +14,14 @@ updated: 2026-12-14
 ## 当前结论
 
 - `src/source.ts` 负责工作区 Chat 枚举、会话映射和精确查找 transcript。
+- Codex 的 `src/turn-metrics.ts` 按响应核对整轮累计快照，向 `src/html-panel.ts` 提供 `ProviderRate.codex`。用量按最近成功轮次及截至该轮的线程累计展示，窗口占用单独取宿主报告。计时证据见 `agent/context/research/codex-usage.md`。
 - Antigravity 的 `src/agy-metrics.ts` 通过 `src/agy-gen.ts` 只读 `gen_metadata`。逐次调用的输出计数与 transcript 一致且累计流式时长至少 1 秒时，面板显示解码速度。整轮平均另算。
 - `src/context.ts` 用只读 SQL 投影选中会话主线程的上下文事实；`src/transcript.ts` 和 `src/tail.ts` 追读 Claude JSONL，`src/format.ts` 统一计量口径。
 - 状态栏与 HTML 侧栏读同一份快照。桌面侧栏从隔离框架的 `window.orca.plugin` 获取会话数据；矩形图默认按已占用分类展示，完整报告可切换整窗视图。见 `docs/ui-v2.md`。
 
 ## 未决项
 
-- Orca 内部 SQLite schema 与 Claude JSONL 需要跨版本复测；Codex、OpenCode 和 Pi 的本机 Chat 数据尚未验证。
+- Orca 内部 SQLite schema 与 Claude JSONL 需要跨版本复测。Codex 已验证本机数据读取，桌面窗口待验收。OpenCode 和 Pi 的本机 Chat 数据尚待验证。
 
 ## 最后更新
 

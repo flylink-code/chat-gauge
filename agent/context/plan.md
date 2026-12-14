@@ -7,14 +7,14 @@ updated: 2026-12-14
 
 ## 当前目标
 
-以 `v0.3.3`（`1cb1d65`）为基线，补齐 Windows 本机原生 Chat 的真机会话验证。`docs/multi-agent.md` 按 Orca 1.4.274 的 20 个 ACP 注册项和 3 个独立原生适配器记录支持范围。终端、WSL 和远程会话在范围外。
+`feat/codex-usage` 在 `v0.3.3` 基线上新增 Codex 首 token 延迟、推理强度、响应次数、缓存命中率及本轮和会话累计用量。待真实窗口验收。支持范围见 `docs/multi-agent.md`。
 
 ## 最近一次验证
 
-- 2026-12-14，Windows x64，Node v24.15.0，Orca CLI 1.4.309。`4baec5a` 与 `v0.3.3` 仅进度卡有差异。
-- 首次接手时缺少 `tsc` 和 `.orca/types/`。按根入口执行 `npm ci` 和 `orca plugin types . --json` 后，独立会话复测 `npm run typecheck` 通过。
-- `npm test` 的 94 项合成测试全部通过，`npm run check` 通过，`orca plugin validate . --json` 返回 `valid: true`。
-- 依据为本次命令输出，复现步骤见 `README.md` 的 Develop 节。本次未运行浏览器面板交互、真实会话读取或桌面窗口验证。
+- 2026-12-14，Windows x64，Node v24.15.0，Orca CLI 1.4.309，Codex 0.177.4。`feat/codex-usage` 基于 `b0a4986`，清单仍为 0.3.3。
+- `npm run typecheck`、`npm test`（98 项）、`npm run check`、`orca plugin validate . --json` 均通过。复现步骤见 `README.md` 的 Develop 节。
+- `node scripts/check-panel.mjs` 默认 27 组浏览器检查通过。另测 Codex 简体中文 9 组、繁体中文 260 px 深色和自动主题。截图在 `.orca/check/`，数据为合成快照。
+- 只读复测 5 个本机 Codex 会话，3 个有宿主成功轮次，3 个均经 `providerRate` 返回五项新增字段，另外 2 个缺少可用宿主轮次。逐响应解码时长缺少可靠来源，见 `agent/context/research/codex-usage.md`。
 
 ## 发布记录
 
@@ -31,6 +31,6 @@ updated: 2026-12-14
 ## 下一步
 
 1. 获得真实窗口审批后，切换对话并核对状态栏、侧栏与所选会话。复核 Antigravity 长样本时保持工作区和会话一致，比对 `gauge.get` 与会话库的输出数及流式时长。
-2. 在真实 Codex、OpenCode 1.x/2.x、Copilot、Pi、Gemini 原生会话上逐一核对账号绑定、完成时刻与显示口径。无法精确匹配时指标留空。
+2. Codex 桌面侧栏核对切换对话后本轮和会话累计的归属。OpenCode 1.x/2.x、Copilot、Pi、Gemini 原生会话逐一核对账号绑定、完成时刻与显示口径。
 3. 其余 ACP Agent 先验证宿主窗口与轮次事实，取得同一会话的真实输出计数与计时后再增加专用速率。
 4. 社区目录收录结果待核对状态页，发布入口见 `docs/marketplace.md`。官方分类遥测 RPC 待用户决定。
