@@ -43,7 +43,7 @@
 
 | 触发条件 | 文件 |
 | --- | --- |
-| 符号位置、声明行号、调用方 | `doc/CODE_MAP_INDEX.md`（不存在 → `code-map` skill） |
+| 符号位置、声明行号、调用方 | 用 TypeScript 的“查找所有引用”或 `rg -n '符号名' src`。可选代码地图 `doc/CODE_MAP_INDEX.md` 由 `code-map` 生成。 |
 
 ## 能力与生成物
 
