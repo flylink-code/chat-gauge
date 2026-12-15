@@ -2,6 +2,17 @@
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [0.4.2] - 2026-12-15
+
+### Added
+
+- 上下文构成标题行新增折叠开关，收起后仅显示用量摘要与配色条；快照刷新保留折叠状态，切换对话恢复展开。
+- 上下文构成矩形图支持点击色块缩放：单分类铺满图幅，「其他」组按成员分类展开，右上角「返回」恢复全图。
+
+### Changed
+
+- 上下文构成矩形图高度随面板宽度增长，上限从 210 px 提高到 320 px。
+
 ## [0.4.1] - 2026-12-15
 
 ### Added
@@ -28,5 +39,6 @@
 - Codex 用量：对照最近一轮与会话累计的输入、缓存输入、输出和推理用量；日志提供相应字段时显示首 token 延迟、推理强度和模型响应次数。
 - Codex 上下文分类估算：上下文总量取自 Orca，缺少分类时按匹配的本机 Codex 历史估算，面板标明估算来源并单列未分类 token。
 
+[0.4.2]: https://github.com/flylink-code/chat-gauge/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/flylink-code/chat-gauge/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/flylink-code/chat-gauge/compare/v0.3.3...v0.4.0
