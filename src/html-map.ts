@@ -135,7 +135,7 @@ export function analyzeBreakdown({ categories, usedTokens, windowTokens }: MapBr
 
 export function mapHeightFor(width: number): number {
   const safe = Number.isFinite(width) && width > 0 ? width : 0
-  return safe ? Math.round(Math.min(210, Math.max(128, safe * 0.62))) : 0
+  return safe ? Math.round(Math.min(320, Math.max(128, safe * 0.62))) : 0
 }
 
 /**
@@ -293,6 +293,39 @@ export function darkTextFor(name: string): boolean {
   return slots.get(name.trim().toLowerCase()) === 4
 }
 
+/** Stable DOM key for a chart tile; also the zoom target identifier. */
+export function tileKey(item: ChartItem): string {
+  return item.kind === 'category' ? `category-${item.category.index}` : item.kind
+}
+
+/**
+ * Zoom into one tile of an already laid-out chart. A merged “Other” tile opens
+ * its member categories at the same plot size; a single tile fills the plot so
+ * its label and share are readable. Returns null when the tile is not present.
+ */
+export function zoomChart(model: ChartModel, key: string): ChartModel | null {
+  const rect = model.rects.find((candidate) => tileKey(candidate.item) === key)
+  if (!rect) return null
+  const item = rect.item
+  if (item.kind === 'merged') {
+    const items = item.categories.map((category): ChartItem => ({
+      kind: 'category', category, tokens: category.tokens
+    }))
+    const total = sum(items)
+    const rects = total > 0 && model.width > 0 && model.height > 0
+      ? squarify(items.map((value) => ({ tokens: value.tokens, value })), model.width, model.height, total)
+        .map(({ value, x, y, width, height }) => ({ item: value, x, y, width, height }))
+      : []
+    return { ...model, total, areaTotal: total, areaDenominator: total, rects, merged: [], empty: rects.length === 0 }
+  }
+  const total = item.tokens
+  return {
+    ...model, total, areaTotal: total, areaDenominator: total,
+    rects: [{ item, x: 0, y: 0, width: model.width, height: model.height }],
+    merged: [], empty: !(total > 0) || model.width <= 0 || model.height <= 0
+  }
+}
+
 export function legendModel(summary: ReportSummary, requested: MapMode): LegendModel {
   const mode: MapMode = requested === 'window' && summary.windowAvailable ? 'window' : 'used'
   const base = mode === 'window' ? summary.windowTokens : summary.occupiedTokens
@@ -337,6 +370,10 @@ type Copy = {
   legend: string
   tokens: string
   ariaSeparator: string
+  collapse: string
+  expand: string
+  back: string
+  zoom: string
 }
 
 const en: Copy = {
@@ -352,7 +389,8 @@ const en: Copy = {
   windowNoWindow: 'This chat does not report a window size.',
   usedMismatch: 'The reported categories do not add up to the used total.',
   windowMismatch: 'The reported categories do not cover the whole window.',
-  legend: 'Category details', tokens: 'tokens', ariaSeparator: ', '
+  legend: 'Category details', tokens: 'tokens', ariaSeparator: ', ',
+  collapse: 'Collapse breakdown', expand: 'Expand breakdown', back: 'Back', zoom: 'Zoom in'
 }
 
 const zhCN: Copy = {
@@ -368,7 +406,8 @@ const zhCN: Copy = {
   windowNoWindow: '此对话未报告窗口大小。',
   usedMismatch: '分类合计与已用总量不一致。',
   windowMismatch: '分类合计未覆盖整个窗口。',
-  legend: '分类明细', tokens: 'token', ariaSeparator: '，'
+  legend: '分类明细', tokens: 'token', ariaSeparator: '，',
+  collapse: '收起上下文构成', expand: '展开上下文构成', back: '返回', zoom: '缩放查看'
 }
 
 const zhTW: Copy = {
@@ -384,7 +423,8 @@ const zhTW: Copy = {
   windowNoWindow: '此對話未回報視窗大小。',
   usedMismatch: '分類合計與已用總量不一致。',
   windowMismatch: '分類合計未覆蓋整個視窗。',
-  legend: '分類明細', tokens: 'token', ariaSeparator: '，'
+  legend: '分類明細', tokens: 'token', ariaSeparator: '，',
+  collapse: '收起上下文構成', expand: '展開上下文構成', back: '返回', zoom: '縮放檢視'
 }
 
 const copies: Record<Locale, Copy> = { en, 'zh-CN': zhCN, 'zh-TW': zhTW }
@@ -522,6 +562,12 @@ export function disposeMap(container: HTMLElement): void {
   if (state) disposeState(state)
 }
 
+export type MapOptions = {
+  /** Whether the breakdown body starts collapsed to its summary bar. */
+  collapsed?: boolean
+  onToggle?: (collapsed: boolean) => void
+}
+
 /**
  * Draw the context treemap into `container`. The container is owned by this
  * function and is replaced on each call; ResizeObserver state for a recreated
@@ -533,7 +579,8 @@ export function renderMap(
   breakdown: MapBreakdown,
   locale: Locale,
   mode: MapMode,
-  onMode: (mode: MapMode) => void
+  onMode: (mode: MapMode) => void,
+  options: MapOptions = {}
 ): void {
   if (typeof document === 'undefined' || !container) return
   pruneStates()
@@ -542,6 +589,9 @@ export function renderMap(
   const summary = analyzeBreakdown(breakdown)
   const effective: MapMode = mode === 'window' && summary.windowAvailable ? 'window' : 'used'
   const active = effective
+  const legend = legendModel(summary, active)
+  let collapsedNow = options.collapsed === true
+  let zoomKey: string | null = null
 
   const root = element('section', 'chat-gauge-map')
   root.setAttribute('aria-label', copy.title)
@@ -572,12 +622,20 @@ export function renderMap(
   windowButton.addEventListener('click', () => {
     if (summary.windowAvailable && mode !== 'window') onMode('window')
   })
+  const toggle = element('button', 'cg-toggle')
+  toggle.type = 'button'
+  toggle.id = 'cg-toggle'
+  const actions = element('div', 'cg-actions')
   range.append(usedButton, windowButton)
-  head.append(title, range)
+  actions.append(range, toggle)
+  head.append(title, actions)
   root.append(head)
 
+  const bodyId = `cg-body-${++instances}`
+  const body = element('div', 'cg-body')
+  body.id = bodyId
   if (mode === 'window' && !summary.windowAvailable) {
-    root.append(element('p', 'cg-note', `${copy.windowUnavailable} ${windowReason(summary.windowState, copy)}`))
+    body.append(element('p', 'cg-note', `${copy.windowUnavailable} ${windowReason(summary.windowState, copy)}`))
   }
 
   const plot = element('div', 'cg-plot')
@@ -587,9 +645,8 @@ export function renderMap(
   const tip = element('div', 'cg-tip')
   tip.hidden = true
   tip.setAttribute('role', 'tooltip')
-  root.append(plot, note)
+  body.append(plot, note)
 
-  const legend = legendModel(summary, active)
   const rows = (entries: readonly LegendEntry[], twoColumns: boolean, label: string): HTMLElement => {
     const list = element('ul', twoColumns ? 'cg-legend cg-legend--two' : 'cg-legend')
     list.setAttribute('aria-label', label)
@@ -615,7 +672,7 @@ export function renderMap(
     }
     return list
   }
-  if (legend.occupied.length) root.append(rows(legend.occupied, false, copy.legend))
+  if (legend.occupied.length) body.append(rows(legend.occupied, false, copy.legend))
   if (legend.outside.length || legend.deferred.length) {
     const details = element('details', 'cg-details')
     details.append(element('summary', '', copy.outside))
@@ -627,9 +684,58 @@ export function renderMap(
       details.append(element('div', 'cg-group', copy.deferredGroup))
       details.append(rows(legend.deferred, true, copy.deferredGroup))
     }
-    root.append(details)
+    body.append(details)
   }
+  root.append(body)
+
+  const summaryButton = element('button', 'cg-summary')
+  summaryButton.type = 'button'
+  const shownUsed = summary.usedTokens > 0 ? summary.usedTokens : summary.occupiedTokens
+  const windowTokens = summary.windowTokens
+  const summaryText = windowTokens
+    ? `${compact(shownUsed)} / ${compact(windowTokens)} ${copy.tokens} · ${(shownUsed / windowTokens * 100).toFixed(1)}%`
+    : `${compact(shownUsed)} ${copy.tokens}`
+  summaryButton.setAttribute('aria-label', `${copy.expand} · ${summaryText}`)
+  summaryButton.append(element('span', 'cg-summary-text', summaryText))
+  const mini = element('span', 'cg-summary-bar')
+  mini.setAttribute('aria-hidden', 'true')
+  const summaryBase = active === 'window' && windowTokens ? windowTokens : summary.occupiedTokens
+  const summarySegments = [...legend.occupied, ...(active === 'window' ? legend.outside : [])]
+  for (const entry of summarySegments) {
+    if (!(entry.tokens > 0) || !(summaryBase > 0)) continue
+    const segment = element('span', 'cg-summary-seg')
+    segment.style.flexGrow = String(entry.tokens)
+    if (entry.kind === 'free' || entry.kind === 'reserve') segment.classList.add('cg-hatch')
+    else segment.style.backgroundColor = entry.color ?? 'var(--cg-cx)'
+    mini.append(segment)
+  }
+  summaryButton.append(mini)
+  summaryButton.addEventListener('click', () => {
+    if (!collapsedNow) return
+    collapsedNow = false
+    applyCollapsed()
+    options.onToggle?.(false)
+  })
+  root.insertBefore(summaryButton, body)
   root.append(tip)
+
+  function applyCollapsed(): void {
+    root.classList.toggle('cg-collapsed', collapsedNow)
+    body.hidden = collapsedNow
+    summaryButton.hidden = !collapsedNow
+    range.hidden = collapsedNow
+    toggle.setAttribute('aria-expanded', String(!collapsedNow))
+    toggle.setAttribute('aria-controls', bodyId)
+    toggle.setAttribute('aria-label', collapsedNow ? copy.expand : copy.collapse)
+    toggle.title = collapsedNow ? copy.expand : copy.collapse
+    toggle.textContent = collapsedNow ? '▸' : '▾'
+  }
+  toggle.addEventListener('click', () => {
+    collapsedNow = !collapsedNow
+    applyCollapsed()
+    options.onToggle?.(collapsedNow)
+  })
+  applyCollapsed()
 
   const state: MapState = { container, observer: null, frame: 0, resizeListener: null, fresh: true, disposed: false }
   byContainer.set(container, state)
@@ -638,6 +744,7 @@ export function renderMap(
 
   let lastWidth = -1
   let retries = 2
+  let forceDraw = false
   const draw = (): void => {
     if (state.disposed) return
     const width = Math.round(plot.clientWidth)
@@ -646,16 +753,33 @@ export function renderMap(
       return
     }
     retries = 2
-    if (width === lastWidth) return
+    if (width === lastWidth && !forceDraw) return
     lastWidth = width
-    const model = layoutChart(summary, width, active)
+    forceDraw = false
+    const baseModel = layoutChart(summary, width, active)
+    let model = baseModel
+    if (zoomKey) {
+      const zoomed = zoomChart(baseModel, zoomKey)
+      if (zoomed) model = zoomed
+      else zoomKey = null
+    }
     plot.style.height = `${model.height}px`
-    const focused = plot.contains(document.activeElement)
-      ? (document.activeElement as HTMLElement).dataset.cgKey ?? null
-      : null
+    const focusedNode = plot.contains(document.activeElement) ? document.activeElement as HTMLElement : null
+    const focused = focusedNode ? focusedNode.dataset.cgKey ?? focusedNode.id ?? null : null
     const fragment = document.createDocumentFragment()
     if (model.empty) fragment.append(element('div', 'cg-empty', copy.empty))
     else for (const rect of model.rects) fragment.append(tile(rect, model))
+    if (zoomKey) {
+      const back = element('button', 'cg-zoom-back', `← ${copy.back}`)
+      back.type = 'button'
+      back.id = 'cg-back'
+      back.addEventListener('click', () => {
+        zoomKey = null
+        forceDraw = true
+        schedule()
+      })
+      fragment.append(back)
+    }
     tip.hidden = true
     plot.replaceChildren(fragment)
     note.textContent = model.merged.length
@@ -663,17 +787,20 @@ export function renderMap(
       : copy.area
     if (focused) {
       const next = plot.querySelector<HTMLElement>(`[data-cg-key="${focused}"]`)
+        ?? plot.querySelector<HTMLElement>('#cg-back')
+        ?? plot.querySelector<HTMLElement>('.cg-tile')
       next?.focus({ preventScroll: true })
     }
 
     function tile(rect: ChartRect, chart: ChartModel): HTMLElement {
       const item = rect.item
       const node = element('div', 'cg-tile')
-      const key = item.kind === 'category' ? `category-${item.category.index}` : item.kind
+      const key = tileKey(item)
+      const canZoom = zoomKey === null
       node.dataset.cgKey = key
-      node.setAttribute('role', 'img')
+      node.setAttribute('role', canZoom ? 'button' : 'img')
       const detail = tileDetail(item, chart.total, locale)
-      node.setAttribute('aria-label', detail.aria)
+      node.setAttribute('aria-label', canZoom ? `${detail.aria}${copy.ariaSeparator}${copy.zoom}` : detail.aria)
       if (item.kind === 'free' || item.kind === 'reserve') node.classList.add('cg-hatch')
       else if (item.kind === 'category') {
         node.style.backgroundColor = colorFor(item.category.name)
@@ -699,6 +826,12 @@ export function renderMap(
         tip.style.top = `${Math.max(8, Math.min(viewportHeight - tipHeight - 8, top))}px`
       }
       const hide = (): void => { tip.hidden = true }
+      const zoomIn = (): void => {
+        zoomKey = key
+        forceDraw = true
+        schedule()
+      }
+      if (canZoom) node.addEventListener('click', zoomIn)
       node.addEventListener('pointerenter', (event) => showAt(event.clientX + 10, event.clientY + 12))
       node.addEventListener('pointermove', (event) => showAt(event.clientX + 10, event.clientY + 12))
       node.addEventListener('pointerleave', hide)
@@ -707,7 +840,10 @@ export function renderMap(
         showAt(box.left, box.bottom + 4)
       })
       node.addEventListener('blur', hide)
-      node.addEventListener('keydown', (event) => { if (event.key === 'Escape') hide() })
+      node.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') { hide(); return }
+        if (canZoom && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); zoomIn() }
+      })
       return node
     }
   }

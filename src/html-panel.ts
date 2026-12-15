@@ -85,6 +85,7 @@ function usageTable(turn: TokenUsage, thread: TokenUsage | undefined, locale: Sn
 const session = document.getElementById('session')!, tabs = document.getElementById('tabs')!, content = document.getElementById('content')!
 let snapshot: Snapshot = { ...emptySnapshot, locale: resolveLocale('auto', window.orca?.locale) }
 let mode: 'used' | 'window' = 'used'
+let mapCollapsed = false
 let revision = 0, tabsKey = ''
 let mountedMap: HTMLElement | null = null
 const tabError = el('p','note'); tabError.setAttribute('role','alert'); tabError.hidden = true; tabs.after(tabError)
@@ -216,7 +217,7 @@ function paint() {
           categories.push({ name: 'Free space', tokens: windowTokens - context.usedTokens })
         }
         mountedMap = section
-        renderMap(section, { at: context.capturedAt, categories, usedTokens: context.usedTokens, windowTokens }, locale, mode, next => { mode = next; paint() })
+        renderMap(section, { at: context.capturedAt, categories, usedTokens: context.usedTokens, windowTokens }, locale, mode, next => { mode = next; paint() }, { collapsed: mapCollapsed, onToggle: next => { mapCollapsed = next } })
       } else if (m.breakdown) {
         section.append(el('h2', '', c.breakdown))
         for (const row of m.breakdown.categories) section.append(el('p', 'note', `${row.name}${row.deferred ? ` · ${c.deferred}` : ''}: ${count(row.tokens)}`))
@@ -277,7 +278,7 @@ function pair(label: string, value: string) {
 
 function accept(next: Snapshot) {
   if (next.selected !== snapshot.selected) {
-    mode = 'used'; failure(''); content.replaceChildren()
+    mode = 'used'; mapCollapsed = false; failure(''); content.replaceChildren()
   }
   snapshot=next; paint()
 }
