@@ -1,16 +1,17 @@
 ---
 status: active
-updated: 2026-12-14
+updated: 2026-12-15
 ---
 
 # 计划与进度
 
 ## 当前目标
 
-`feat/antigravity-0.4.1` 基于 `v0.4.0`，新增 Antigravity 用量、分类估算和工具调用排行，改进逐调用计时匹配。0.4.1 待桌面验收和发布。
+`v0.4.1` 基于 `v0.4.0`，新增 Antigravity 用量、分类估算和工具调用排行，改进逐调用计时匹配。自动检查通过；桌面验收未记录。
 
 ## 最近一次验证
 
+- 2026-12-15，Windows x64，Node 24，Orca 1.4.309。发布前 `npm run typecheck`、`npm test`（107 项）、`npm run check`、`orca plugin validate . --json` 通过；`node scripts/check-panel.mjs --scenario detailed,missing,codex,antigravity,agy-stale,no-context,empty --no-screenshots` 通过 63 组检查。
 - 2026-12-14，Windows x64，Node 24，Orca 1.4.309。`npm run typecheck`、`npm test`（107 项）、`npm run check`、`orca plugin validate . --json` 通过。
 - `node scripts/check-panel.mjs --scenario detailed,missing,codex,antigravity,agy-stale,no-context,empty --no-screenshots` 通过 63 组检查。另用本机 Antigravity 历史快照在浏览器回放，截图在 `.orca/check/agy-history-dark-360.png`。数据覆盖见 `agent/context/research/agy-throughput.md`。
 - 桌面验收重点核对生成期间与完成后的切换、缓存命中率、工具排行及历史缺失时的降级显示。
@@ -25,6 +26,7 @@ updated: 2026-12-14
 
 ## 发布记录
 
+- `v0.4.1`（2026-12-15）发布 Antigravity 用量、首 token 延迟与缓存命中率、上下文分类估算、工具调用排行和逐调用计时匹配修正。
 - `v0.4.0`（`7979fa7`）发布 Codex 用量统计、上下文分类估算、工具排行和压缩历史。
 
 - `v0.3.3`（`1cb1d65`）发布 Antigravity 解码速度卡片。整轮吞吐与解码速度的口径见 `README_zh.md`。
