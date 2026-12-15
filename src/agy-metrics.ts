@@ -1,8 +1,9 @@
 import { Buffer } from 'node:buffer'
 import { lstat, open, readdir, type FileHandle } from 'node:fs/promises'
 import { isAbsolute, join, resolve, sep } from 'node:path'
-import { readGenCalls } from './agy-gen'
-import type { AgyDecode, ProviderRate } from './provider-rate'
+import { readGenCalls, type CallCounts } from './agy-gen'
+import { analyzeAgyHistory, sumUsage } from './agy-history'
+import type { AgyMetrics, ProviderRate } from './provider-rate'
 import { isRecord, tokenCount } from './transcript'
 
 /**
@@ -33,6 +34,8 @@ type Row = {
   status: string | null
   step: number | null
   output: number | null
+  fresh: number | null
+  cached: number | null
   model: string | null
   truncated: unknown
   tools: unknown
@@ -219,6 +222,8 @@ function parseRows(bytes: Buffer): Row[] | null {
       status: typeof value.status === 'string' ? value.status : null,
       step: safeInteger(value.step_index) && value.step_index >= 0 ? value.step_index : null,
       output: tokenCount(value.output_tokens),
+      fresh: Array.isArray(value.truncated_fields) && value.truncated_fields.includes('input_tokens') ? null : tokenCount(value.input_tokens),
+      cached: Array.isArray(value.truncated_fields) && value.truncated_fields.includes('cache_read_tokens') ? null : tokenCount(value.cache_read_tokens),
       model: typeof value.model === 'string' && value.model ? value.model.slice(0, 160) : null,
       truncated: value.truncated_fields,
       tools: value.tool_calls
@@ -240,7 +245,7 @@ function isFinalPlanner(row: Row): boolean {
   return tools === undefined || tools === null || (Array.isArray(tools) && tools.length === 0)
 }
 
-type Bound = { turn: AgyTurn; steps: AgyStep[]; outputTokens: number }
+type Bound = { turn: AgyTurn; steps: (AgyStep & CallCounts)[]; outputTokens: number }
 
 function bind(rows: Row[], turn: AgyTurn): Bound | null {
   // The transcript timestamp is whole seconds. A unique USER_INPUT within that
@@ -255,7 +260,7 @@ function bind(rows: Row[], turn: AgyTurn): Bound | null {
   // A second USER_INPUT inside the turn means one prompt did not bound it.
   if (next && (next.at === null || next.at < turn.completedAt)) return null
 
-  const steps: AgyStep[] = []
+  const steps: Bound['steps'] = []
   const seen = new Set<number>()
   let previous = -Infinity
   let finalPlanner = false
@@ -268,7 +273,8 @@ function bind(rows: Row[], turn: AgyTurn): Bound | null {
       if (row.step === null || row.output === null || truncatesOutput(row.truncated)) return null
       if (seen.has(row.step)) return null
       seen.add(row.step)
-      steps.push({ step: row.step, createdAt: row.at, outputTokens: row.output, model: row.model })
+      steps.push({ step: row.step, createdAt: row.at, outputTokens: row.output, model: row.model,
+        fresh: row.fresh, cached: row.cached })
       finalPlanner = isFinalPlanner(row)
     } else {
       // A tool row can keep a stale RUNNING status after agy moved on; it is
@@ -290,7 +296,7 @@ function bind(rows: Row[], turn: AgyTurn): Bound | null {
   return { turn, steps, outputTokens: total }
 }
 
-type Located = { bound: Bound; database: string }
+type Located = { bound: Bound; database: string; logs: string; transcript: Evidence }
 
 async function readBound(record: unknown, turn: AgyTurn): Promise<Located | null> {
   const binding = decodeBinding(record)
@@ -308,33 +314,19 @@ async function readBound(record: unknown, turn: AgyTurn): Promise<Located | null
   if (!bytes) return null
   const rows = parseRows(bytes)
   const bound = rows ? bind(rows, window) : null
-  return bound ? { bound, database: join(home, evidence[0].root, 'conversations', `${binding.nativeId}.db`) } : null
+  if (!bound) return null
+  const root = join(home, evidence[0].root)
+  return { bound, database: join(root, 'conversations', `${binding.nativeId}.db`),
+    logs: join(root, 'brain', binding.nativeId, '.system_generated', 'logs'), transcript: evidence[0].found }
 }
 
-/**
- * Model-streaming speed for the bound turn from agy's per-call timing. Every bound
- * call must appear in the database with the same output count and a positive stream
- * time; otherwise there is no decode figure and the whole-turn average stands alone.
- */
-async function readDecode(bound: Bound, database: string): Promise<AgyDecode | null> {
-  const calls = await readGenCalls(database)
-  if (!calls) return null
-  let outputTokens = 0
-  let streamMs = 0
-  const first: number[] = []
-  for (const step of bound.steps) {
-    const call = calls.get(step.step)
-    if (!call || call.outputTokens !== step.outputTokens || call.streamMs === null) return null
-    outputTokens += call.outputTokens
-    streamMs += call.streamMs
-    if (call.firstTokenMs !== null) first.push(call.firstTokenMs)
-  }
-  // A sub-second stream is mostly one network burst; its ratio says little about decode speed.
-  if (outputTokens <= 0 || streamMs < MIN_STREAM_MS) return null
-  first.sort((a, b) => a - b)
-  const mid = first.length >> 1
-  const firstTokenMs = !first.length ? null : first.length % 2 ? first[mid] : (first[mid - 1] + first[mid]) / 2
-  return { outputTokens, streamMs, firstTokenMs, calls: bound.steps.length }
+async function history(located: Located) {
+  const full = await realFile(join(located.logs, 'transcript_full.jsonl'))
+  const source = full ?? (located.transcript.sources.length === 1 ? located.transcript.sources[0] : null)
+  if (!source || source.size > 32 * 1024 * 1024) return null
+  const data = await readSource(source, 0)
+  if (!data || data.at(-1) !== 10) return null
+  return analyzeAgyHistory(data, located.bound.steps)
 }
 
 /**
@@ -359,9 +351,28 @@ export async function readAgyRate(record: unknown, turn: AgyTurn): Promise<Provi
       durationMs: bound.turn.durationMs,
       completedAt: bound.turn.completedAt
     }
-    // The decode figure is optional: any problem with the database leaves the average intact.
-    const decode = await readDecode(bound, located.database).catch(() => null)
-    return decode ? { ...rate, decode } : rate
+    const agy: AgyMetrics = { calls: bound.steps.length }
+    rate.agy = agy
+    const last = bound.steps[bound.steps.length - 1]
+    if (last.model && /^[\w.\-/:() +]{1,100}$/.test(last.model)) agy.model = last.model
+    const usage = sumUsage(bound.steps)
+    if (usage) {
+      agy.turn = usage
+      agy.lastTotal = sumUsage([last])?.total
+      const details = await history(located).catch(() => null)
+      if (details) Object.assign(agy, details)
+    }
+    const calls = await readGenCalls(located.database, bound.steps).catch(() => null)
+    if (!calls) return rate
+    const first = calls.flatMap(call => call.firstTokenMs === null ? [] : [call.firstTokenMs]).sort((a, b) => a - b)
+    const mid = first.length >> 1
+    if (first.length) agy.firstTokenMs = first.length % 2 ? first[mid] : (first[mid - 1] + first[mid]) / 2
+    if (calls.some(call => call.streamMs === null)) return rate
+    const streamMs = calls.reduce((sum, call) => sum + (call.streamMs ?? 0), 0)
+    if (streamMs >= MIN_STREAM_MS) {
+      rate.decode = { outputTokens: bound.outputTokens, streamMs, firstTokenMs: agy.firstTokenMs ?? null, calls: calls.length }
+    }
+    return rate
   } catch {
     return null
   }
@@ -379,7 +390,7 @@ export async function readAgyRate(record: unknown, turn: AgyTurn): Promise<Provi
 export async function readAgySteps(record: unknown, turn: AgyTurn): Promise<AgyStep[] | null> {
   try {
     const located = await readBound(record, turn)
-    return located ? located.bound.steps.map((step) => ({ ...step })) : null
+    return located ? located.bound.steps.map(({ step, createdAt, outputTokens, model }) => ({ step, createdAt, outputTokens, model })) : null
   } catch {
     return null
   }

@@ -1,7 +1,7 @@
 import { Buffer } from 'node:buffer'
 import { lstat, open, readdir, stat } from 'node:fs/promises'
 import { basename, extname, isAbsolute, join } from 'node:path'
-import type { CodexMetrics, CodexUsage, ProviderRate } from './provider-rate'
+import type { CodexMetrics, TokenUsage, ProviderRate } from './provider-rate'
 import { analyzeRollout } from './codex-context'
 import type { ContextSample } from './protocol'
 import { isRecord, tokenCount } from './transcript'
@@ -264,7 +264,7 @@ type CodexTurn = {
   id: string
   effort?: string
   firstTokenMs?: number
-  records?: { ids: Set<string>; turn: CodexUsage; thread: CodexUsage | null }
+  records?: { ids: Set<string>; turn: TokenUsage; thread: TokenUsage | null }
   invalidRecords?: boolean
   startedAt: number | null
   startSeen: boolean
@@ -318,7 +318,7 @@ function addUsage(turn: CodexTurn, key: string, output: number): void {
   turn.output = total
 }
 
-function codexUsage(value: unknown): CodexUsage | null {
+function codexUsage(value: unknown): TokenUsage | null {
   if (!isRecord(value)) return null
   const input = tokenCount(value.input_tokens)
   const output = tokenCount(value.output_tokens)

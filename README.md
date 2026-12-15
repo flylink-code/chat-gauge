@@ -20,6 +20,8 @@ See local agents’ **context usage** in Orca’s status bar and right sidebar, 
 
 | Readout | Source and limitations |
 | --- | --- |
+| Antigravity usage | The sidebar shows the last model, call count, median first-token latency, cache hit rate and turn totals when available. Input includes cache reads. Thread totals sum main planner calls across the complete history, including repeated input. |
+| Antigravity context | When the final model call matches Orca’s context estimate, the treemap estimates text categories from the latest checkpoint or session start. The tool table ranks calls and estimates argument tokens. Results appear separately in the tree. Missing history can hide both the chart and thread totals. |
 | Codex context breakdown | Orca supplies the total. If categories are missing, the sidebar estimates them from a matching local rollout. Unclassified tokens cover the remainder. Estimates above the total scale down proportionally. Expand tool usage for retained calls and estimated tokens, or compactions for the last report before and first report after each compaction. |
 | Codex | The last completed turn shows first-token latency, reasoning effort and model response count when recorded. The usage table compares the turn with the thread through that turn. Input includes cached tokens and output includes reasoning tokens. Cache hit rate is cached input divided by all input for the turn. Repeated inputs across calls count toward usage. The context meter uses Orca’s separate report. |
 | Average throughput | Output tokens ÷ approximate request duration, including time to first token. Updates when a completed usage record arrives; not a live decode rate. If a request start cannot be inferred, throughput is unavailable. |

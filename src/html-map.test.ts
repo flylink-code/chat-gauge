@@ -1,7 +1,7 @@
 import { assert, test } from 'orca/testing'
 import {
   analyzeBreakdown, colorFor, darkTextFor, layoutChart, legendModel, mapHeightFor,
-  squarify, tileDetail, tileText, type ChartModel, type MapBreakdown
+  squarify, tileDetail, tileKey, tileText, zoomChart, type ChartModel, type MapBreakdown
 } from './html-map'
 
 const real: MapBreakdown = {
@@ -241,11 +241,33 @@ test('color slots follow category names, not rank, and unknown names stay neutra
 test('chart height and empty reports stay bounded', () => {
   assert.equal(mapHeightFor(0), 0)
   assert.equal(mapHeightFor(320), 198)
-  assert.equal(mapHeightFor(1_000), 210)
+  assert.equal(mapHeightFor(400), 248)
+  assert.equal(mapHeightFor(1_000), 320)
   const empty = analyzeBreakdown({ at: 1, windowTokens: null, usedTokens: 0, categories: [] })
   assert.equal(empty.occupied.length, 0)
   assert.equal(empty.windowState, 'no-window')
   const model = layoutChart(empty, 300, 'used')
   assert.equal(model.empty, true)
   assert.deepEqual(model.rects, [])
+})
+
+test('tiles have stable keys and zoom into merged groups or a single tile', () => {
+  const model = layoutChart(analyzeBreakdown(real), 320, 'used')
+  const merged = model.rects.find(({ item }) => item.kind === 'merged')
+  assert.ok(merged && merged.item.kind === 'merged')
+  assert.equal(tileKey(merged.item), 'merged')
+  const zoomed = zoomChart(model, 'merged')
+  assert.ok(zoomed)
+  assert.equal(zoomed.rects.length, merged.item.categories.length)
+  assert.equal(zoomed.total, merged.item.tokens)
+  assert.equal(zoomed.merged.length, 0)
+  assert.equal(zoomed.width, model.width)
+  assert.equal(zoomed.height, model.height)
+  assertAreas(zoomed)
+  const single = zoomChart(model, 'category-1')
+  assert.ok(single && single.rects.length === 1)
+  assert.equal(single.total, 258_593)
+  assert.equal(single.rects[0].width, model.width)
+  assert.equal(single.rects[0].height, model.height)
+  assert.equal(zoomChart(model, 'category-999'), null)
 })

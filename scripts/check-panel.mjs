@@ -112,7 +112,28 @@ const CODEX = snap({
   }
 })
 
+const AGY = snap({
+  chats: [{ ...CHATS.agy, state: 'done' }], selected: 'agy',
+  context: { kind: 'estimate', usedTokens: 12000, windowTokens: 100000, model: null, capturedAt: T0 - 100 },
+  turn: { startedAt: T0 - 10000, completedAt: T0, durationMs: 10000 },
+  providerRate: {
+    scope: 'turn', outputTokens: 300, durationMs: 10000, completedAt: T0,
+    decode: { calls: 2, outputTokens: 300, streamMs: 2500, firstTokenMs: 1234 },
+    agy: {
+      calls: 2, firstTokenMs: 1234, model: 'example-model', lastTotal: 12000,
+      turn: { input: 20000, cached: 15000, output: 300, total: 20300, reasoning: null },
+      thread: { input: 1234567, cached: 1000000, output: 10000, total: 1244567, reasoning: null },
+      analysis: {
+        scaled: false, compactions: [], tools: [{ name: 'read_file', calls: 4, tokens: 1200 }],
+        categories: [{ key: 'results', tokens: 7300 }, { key: 'arguments', tokens: 1200 }, { key: 'other', tokens: 3500 }]
+      }
+    }
+  }
+})
+const AGY_STALE = { ...AGY, context: { ...AGY.context, usedTokens: 11999 } }
 const SCENARIOS = {
+  antigravity: { snapshot: AGY, byChat: { agy: AGY } },
+  'agy-stale': { snapshot: AGY_STALE, byChat: { agy: AGY_STALE } },
   codex: { snapshot: CODEX, byChat: { codex: CODEX } },
   detailed: { snapshot: DETAILED, byChat: { example: DETAILED, other: SWITCH_OTHER, agy: SWITCH_AGY } },
   missing: { snapshot: MISSING, byChat: { agy: MISSING } },
@@ -687,7 +708,11 @@ const inspectScript = `(() => {
     tiles,
     overflowingTiles,
     legendRows: document.querySelectorAll('.cg-legend li').length,
-    modeButtons: [...document.querySelectorAll('.cg-mode')].map((b) => ({ text: textOf(b), pressed: b.getAttribute('aria-pressed'), disabled: b.getAttribute('aria-disabled') }))
+    modeButtons: [...document.querySelectorAll('.cg-mode')].map((b) => ({ text: textOf(b), pressed: b.getAttribute('aria-pressed'), disabled: b.getAttribute('aria-disabled') })),
+    toggle: q('.cg-toggle') ? { expanded: q('.cg-toggle').getAttribute('aria-expanded'), label: q('.cg-toggle').getAttribute('aria-label'), rect: rectOf(q('.cg-toggle')) } : null,
+    summary: q('.cg-summary') ? { hidden: q('.cg-summary').hidden, text: textOf(q('.cg-summary')), rect: rectOf(q('.cg-summary')) } : null,
+    bodyHidden: q('.cg-body') ? q('.cg-body').hidden : null,
+    zoomBack: q('.cg-zoom-back') ? textOf(q('.cg-zoom-back')) : null
   } : null;
   return {
     url: location.href,
@@ -757,7 +782,7 @@ function hasRate(text, value) {
   return forms.some((form) => new RegExp(`(^|[^\\d.])${form.replace('.', '\\.')}(?![\\d])`).test(text))
 }
 
-function checkCase({ scenario, theme, width, view, beforeSwitch, afterSwitch, expected }) {
+function checkCase({ scenario, theme, width, view, beforeSwitch, afterSwitch, expected, mapInteraction }) {
   const checks = []
   const add = (name, ok, detail) => checks.push({ name, ok: Boolean(ok), detail })
   const soft = (name, ok, detail) => checks.push({ name, ok: Boolean(ok), detail, soft: true })
@@ -797,6 +822,11 @@ function checkCase({ scenario, theme, width, view, beforeSwitch, afterSwitch, ex
 
   const overviewText = view.overview?.text || ''
   const metricsText = view.metrics?.text || ''
+  if (scenario === 'antigravity') {
+    add('Antigravity separate timing metrics', metricsText.includes('1.234 s') && hasRate(metricsText, 120), metricsText)
+    add('Antigravity model and usage', view.bodyText.includes('example-model') && hasNumber(view.bodyText, 20300) && hasNumber(view.bodyText, 1244567), view.bodyText)
+    add('Antigravity tool ranking', view.analysis.includes('read_file'), view.analysis)
+  }
   if (scenario === 'codex') {
     add('Codex estimation label', /estimated categories|分类为估算值|分類為估算值/i.test(view.bodyText), view.bodyText)
     add('Codex tool ranking and compression history', view.analysis?.includes('exec_command') && hasNumber(view.analysis, 93200) && hasNumber(view.analysis, 9500), view.analysis)
@@ -845,6 +875,16 @@ function checkCase({ scenario, theme, width, view, beforeSwitch, afterSwitch, ex
     soft('map tiles stay inside the plot', !!view.map && view.map.overflowingTiles.length === 0, view.map ? view.map.overflowingTiles.slice(0, 6) : 'no .cg-plot')
     add('map legend rows', !!view.map && view.map.legendRows >= expected.legendRows, view.map ? `${view.map.legendRows} row(s), expected >= ${expected.legendRows}` : 'no .cg-plot')
     add('map mode controls', !!view.map && view.map.modeButtons.length >= 2, view.map ? view.map.modeButtons : 'no .cg-plot')
+    add('map collapse toggle starts expanded', !!view.map?.toggle && view.map.toggle.expanded === 'true' && view.map.bodyHidden === false && view.map.summary?.hidden === true, view.map ? { toggle: view.map.toggle, summary: view.map.summary, bodyHidden: view.map.bodyHidden } : 'no .cg-plot')
+    if (mapInteraction) {
+      const collapsed = mapInteraction.collapsed || {}
+      add('map collapses to summary bar', collapsed.expanded === 'false' && collapsed.summaryVisible && collapsed.bodyHidden && collapsed.height < collapsed.beforeHeight, collapsed)
+      add('map summary shows tokens', /\d/.test(collapsed.summaryText || ''), collapsed.summaryText)
+      add('map expands from summary', mapInteraction.expandedAfter?.expanded === 'true' && mapInteraction.expandedAfter?.bodyHidden === false && mapInteraction.expandedAfter?.tiles > 0, mapInteraction.expandedAfter)
+      if (mapInteraction.zoom) {
+        add('map tile zoom and back', mapInteraction.zoom.back && mapInteraction.zoom.zoomedTiles > 0 && mapInteraction.zoom.restoredTiles > 0 && !mapInteraction.zoom.backAfter, mapInteraction.zoom)
+      }
+    }
   }
   if (expected.mapMissing) {
     add('no map without a breakdown', !view.map, view.map ? `${view.map.tiles.length} unexpected tile(s)` : '')
@@ -872,7 +912,7 @@ function parseArgs(argv) {
   const opts = {
     widths: [260, 320, 400],
     themes: ['light', 'dark'],
-    scenarios: ['detailed', 'missing', 'codex'],
+    scenarios: ['detailed', 'missing', 'codex', 'antigravity', 'agy-stale'],
     auto: true,
     panel: null,
     json: false,
@@ -908,7 +948,7 @@ function usage() {
     '',
     '  --widths 260,320,400   panel widths in CSS px (default: all three)',
     '  --themes light,dark    explicit themes to test (default: light,dark)',
-    '  --scenario detailed,missing,codex  scenarios (default: detailed,missing,codex)',
+    '  --scenario detailed,missing,codex,antigravity,agy-stale  select scenarios (default: all five listed)',
     '  --panel <path>         panel HTML (default: src/panel.html)',
     '  --height <px>          viewport height (default: 900)',
     '  --scale <n>            device pixel ratio for screenshots (default: 1)',
@@ -1024,6 +1064,52 @@ async function main() {
         await fsp.writeFile(path.join(OUT_DIR, `${scenario}-${theme}-${width}.png`), Buffer.from(shot.data, 'base64'))
       }
 
+      let mapInteraction = null
+      if (view.map && view.map.toggle) {
+        mapInteraction = await evaluate(cdp, `(async () => {
+          const wait = () => new Promise((r) => setTimeout(r, 140));
+          const $ = (s) => document.querySelector(s);
+          const root = $('.chat-gauge-map');
+          const beforeHeight = root ? root.getBoundingClientRect().height : 0;
+          const btn = $('.cg-toggle');
+          btn.click(); await wait();
+          const summary = $('.cg-summary');
+          const body = $('.cg-body');
+          const collapsed = {
+            expanded: btn.getAttribute('aria-expanded'),
+            summaryVisible: !!summary && !summary.hidden && summary.getBoundingClientRect().height > 0,
+            summaryText: summary ? (summary.innerText || summary.textContent || '').replace(/\\s+/g, ' ').trim() : '',
+            bodyHidden: !!body && body.hidden,
+            height: root ? root.getBoundingClientRect().height : 0,
+            beforeHeight
+          };
+          if (summary) summary.click(); await wait();
+          const expandedAfter = {
+            expanded: $('.cg-toggle')?.getAttribute('aria-expanded'),
+            bodyHidden: $('.cg-body')?.hidden,
+            tiles: document.querySelectorAll('.cg-plot .cg-tile').length
+          };
+          let zoom = null;
+          const tile = $('.cg-plot .cg-tile[role="button"]');
+          if (tile) {
+            const key = tile.dataset.cgKey || '';
+            tile.click(); await wait();
+            const back = $('.cg-zoom-back');
+            const zoomedTiles = document.querySelectorAll('.cg-plot .cg-tile').length;
+            if (back) back.click();
+            await wait();
+            zoom = {
+              key,
+              back: !!back,
+              zoomedTiles,
+              restoredTiles: document.querySelectorAll('.cg-plot .cg-tile').length,
+              backAfter: !!$('.cg-zoom-back')
+            };
+          }
+          return { collapsed, expandedAfter, zoom };
+        })()`, true)
+      }
+
       let beforeSwitch = null
       let afterSwitch = null
       let expectedSwitch = null
@@ -1071,7 +1157,7 @@ async function main() {
       }
       const checks = checkCase({
         scenario, theme: theme === 'auto' ? 'auto' : theme, width, view,
-        beforeSwitch, afterSwitch, expected
+        beforeSwitch, afterSwitch, expected, mapInteraction
       })
       results.push({
         scenario, theme, width, osScheme: autoScheme || theme,
@@ -1124,6 +1210,8 @@ async function main() {
 }
 
 function buildExpectations(scenario, selectedId = 'example') {
+  if (scenario === 'antigravity') return { chatCount: 1, selected: 'agy', used: 12000, window: 100000, percent: 12, rate: 30, cache: 75, map: true, legendRows: 3 }
+  if (scenario === 'agy-stale') return { chatCount: 1, selected: 'agy', used: 11999, rate: 30, cache: 75, mapMissing: true }
   if (scenario === 'codex') return { chatCount: 1, selected: 'codex', used: 12000, window: 100000, percent: 12, rate: 30, cache: 80, map: true, legendRows: 6 }
   if (scenario === 'detailed') {
     const byChat = {
