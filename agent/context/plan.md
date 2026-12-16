@@ -1,16 +1,17 @@
 ---
 status: active
-updated: 2026-12-15
+updated: 2026-12-16
 ---
 
 # 计划与进度
 
 ## 当前目标
 
-`v0.4.1` 基于 `v0.4.0`，新增 Antigravity 用量、分类估算和工具调用排行，改进逐调用计时匹配。自动检查通过；桌面验收未记录。
+`v0.4.3` 基于 `v0.4.2`，合并双上下文进度条为顶部统一上下文卡片（默认收起构成树图），并适配新版 Orca 的 Antigravity 隔离会话目录与恢复轮次启动延迟。自动检查、63 组侧栏渲染检查与桌面真实窗口验证均已通过。
 
 ## 最近一次验证
 
+- 2026-12-16，Windows x64，Node 24，Orca 桌面版。`npm run typecheck`、`npm test`（110 项）、`npm run check`、`orca plugin validate . --json` 通过；`node scripts/check-panel.mjs --scenario detailed,missing,codex,antigravity,agy-stale,no-context,empty --no-screenshots` 通过 63 组检查；只读复测本机 66 条 Antigravity 记录（40 条匹配速率、36 条匹配解码速度、30 条匹配上下文分类明细），真实窗口加载 `local.chat-gauge` 验收通过。
 - 2026-12-15，Windows x64，Node 24，Orca 1.4.309。发布前 `npm run typecheck`、`npm test`（107 项）、`npm run check`、`orca plugin validate . --json` 通过；`node scripts/check-panel.mjs --scenario detailed,missing,codex,antigravity,agy-stale,no-context,empty --no-screenshots` 通过 63 组检查。
 - 2026-12-14，Windows x64，Node 24，Orca 1.4.309。`npm run typecheck`、`npm test`（107 项）、`npm run check`、`orca plugin validate . --json` 通过。
 - `node scripts/check-panel.mjs --scenario detailed,missing,codex,antigravity,agy-stale,no-context,empty --no-screenshots` 通过 63 组检查。另用本机 Antigravity 历史快照在浏览器回放，截图在 `.orca/check/agy-history-dark-360.png`。数据覆盖见 `agent/context/research/agy-throughput.md`。
@@ -26,6 +27,8 @@ updated: 2026-12-15
 
 ## 发布记录
 
+- `v0.4.3`（2026-12-16）合并双上下文进度条为顶部统一上下文卡片（默认收起构成树图），并适配新版 Orca 的 Antigravity 隔离会话目录与恢复轮次启动延迟。
+- `v0.4.2`（`b16adea`，2026-12-15）发布上下文构成折叠与色块缩放。
 - `v0.4.1`（2026-12-15）发布 Antigravity 用量、首 token 延迟与缓存命中率、上下文分类估算、工具调用排行和逐调用计时匹配修正。
 - `v0.4.0`（`7979fa7`）发布 Codex 用量统计、上下文分类估算、工具排行和压缩历史。
 
