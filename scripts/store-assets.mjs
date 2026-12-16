@@ -5,8 +5,8 @@
  *   assets/screenshots/{light,dark}.png  1280x800, English and Chinese panels side by side
  *
  * Step 1: capture the panel at 2x for each language and theme (copies go to .orca/shots):
- *   node scripts/check-panel.mjs --scenario detailed --widths 360 --themes light,dark --no-auto --height 800 --scale 2 --locale en
- *   (copy .orca/check/detailed-<theme>-360.png to .orca/shots/en-<theme>.png; repeat with --locale zh-CN -> zh-<theme>.png)
+ *   node scripts/check-panel.mjs --scenario detailed --widths 360 --themes light,dark --no-auto --height 860 --scale 2 --locale en
+ *   (copy .orca/check/detailed-<theme>-360-expanded.png to .orca/shots/en-<theme>.png; repeat with --locale zh-CN -> zh-<theme>.png)
  * Step 2: node scripts/store-assets.mjs
  */
 import { execFileSync } from 'node:child_process'
@@ -49,8 +49,24 @@ const icon = `<!doctype html><meta charset="utf-8"><style>html,body{margin:0;wid
 render(icon, path.join(root, 'assets', 'icon.png'), 256, 256, true)
 
 const copy = {
-  en: { sub: 'Context usage and throughput for local agent chats', points: ['Every chat in the workspace as a tab', 'Context window, cache hit rate, tok/s', 'Local read-only data, no model calls'] },
-  zh: { sub: '本机 Agent 对话的上下文用量与吞吐', points: ['工作区全部对话一键切换', '上下文窗口、缓存命中率、tok/s', '只读本机数据，不调用模型'] }
+  en: {
+    sub: 'Context usage and throughput for local agent chats',
+    points: [
+      'Unified context bar with expandable treemap',
+      'Claude, Codex & Antigravity usage, cache & tok/s',
+      'Every chat in the workspace as a tab',
+      'Local read-only data, no model calls'
+    ]
+  },
+  zh: {
+    sub: '本机 Agent 对话的上下文用量与吞吐',
+    points: [
+      '统一分类配色上下文条，点击展开树图与色块缩放',
+      '支持 Claude、Codex、Antigravity 用量、缓存与速率',
+      '工作区全部对话一键切换',
+      '只读本机数据，不调用模型'
+    ]
+  }
 }
 for (const theme of ['light', 'dark']) {
   const dark = theme === 'dark', bg = dark ? '#16171a' : '#f3f5f9', fg = dark ? '#f2f1ed' : '#171816', muted = dark ? '#b9bbb4' : '#595a56', card = dark ? '#242523' : '#ffffff'
@@ -59,8 +75,8 @@ html,body{margin:0;width:1280px;height:800px;overflow:hidden;background:${bg};co
 main{display:flex;align-items:center;gap:40px;height:800px;padding:0 56px;box-sizing:border-box}
 section{width:440px}h1{margin:0 0 6px;font-size:48px;letter-spacing:-.02em}p{margin:0;color:${muted}}.sub{font-size:18px;color:${fg}}
 ul{list-style:none;padding:0;margin:28px 0 0;display:grid;gap:14px}li{font-size:17px}li span{display:block;color:${muted};font-size:15px}
-.panels{display:flex;gap:20px;margin-left:auto}figure{margin:0;width:324px;height:720px;border-radius:12px;overflow:hidden;background:${card};box-shadow:0 8px 28px rgba(0,0,0,${dark ? '.5' : '.14'})}
-img{display:block;width:324px;height:720px;object-fit:cover;object-position:top}
+.panels{display:flex;gap:20px;margin-left:auto}figure{margin:0;width:312px;height:744px;border-radius:12px;overflow:hidden;background:${card};box-shadow:0 8px 28px rgba(0,0,0,${dark ? '.5' : '.14'})}
+img{display:block;width:312px;height:744px;object-fit:cover;object-position:top}
 </style><main><section><h1>Chat Gauge</h1><p class="sub">${copy.en.sub}</p><p>${copy.zh.sub}</p>
 <ul>${copy.en.points.map((p, i) => `<li>${p}<span>${copy.zh.points[i]}</span></li>`).join('')}</ul></section>
 <div class="panels"><figure><img src="${data(path.join(shots, `en-${theme}.png`))}"></figure><figure><img src="${data(path.join(shots, `zh-${theme}.png`))}"></figure></div></main>`

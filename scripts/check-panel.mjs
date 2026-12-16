@@ -1112,7 +1112,7 @@ async function main() {
           }
           return { beforeHeight, expanded, zoom };
         })()`, true)
-        if (opts.screenshots && width === 320 && (theme === 'light' || theme === 'dark')) {
+        if (opts.screenshots && (width === 320 || width === 360) && (theme === 'light' || theme === 'dark')) {
           const shot = await cdp.send('Page.captureScreenshot', { format: 'png', fromSurface: true, captureBeyondViewport: false })
           await fsp.writeFile(path.join(OUT_DIR, `${scenario}-${theme}-${width}-expanded.png`), Buffer.from(shot.data, 'base64'))
         }

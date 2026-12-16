@@ -21,10 +21,10 @@
 
 压缩后从 `replacement_history` 重新计量，保留压缩前末次、压缩后首次上报的总量。历史不完整、回滚超出最近 128 个用户轮次检查点、单次读取超过 64 MiB、单行超过 16 MiB 或无法匹配时，省略日志估算。宿主提供的分类优先显示。
 
-**Antigravity 用量与计时**。最近成功根轮次中每条 `PLANNER_RESPONSE` 的 `input_tokens` 是非缓存输入。整轮缓存命中率为缓存读取合计除以非缓存输入与缓存读取之和。模型名取末次调用。会话累计按主模型调用求和，排除检查点计数。`gen_metadata` 数量与数据库模型步骤数相符时按顺序核对，出现额外记录时要求本轮各调用的非缓存输入、缓存读取、输出三项组合唯一且顺序一致。首 token 延迟取有效值的中位数。所有调用流式时长有效且合计至少 1 秒才显示解码速度。
+**Antigravity 用量与计时**。同时支持 `GEMINI_HOME` 下的历史目录与新版 Orca 的隔离会话目录（`%APPDATA%/orca/agy-sessions/<sha256(sessionId)>`），若同一 `nativeId` 同时出现在多个目录则拒绝猜测。轮次绑定要求宿主窗口 `[startedAt - 1s, completedAt]` 内恰好有一条 `USER_INPUT`（兼容恢复/冷启动时的启动延迟）。最近成功根轮次中每条 `PLANNER_RESPONSE` 的 `input_tokens` 是非缓存输入。整轮缓存命中率为缓存读取合计除以非缓存输入与缓存读取之和。模型名取末次调用。会话累计按主模型调用求和，排除检查点计数。`gen_metadata` 数量与数据库模型步骤数相符时按顺序核对，出现额外记录时要求本轮各调用的非缓存输入、缓存读取、输出三项组合唯一且顺序一致。首 token 延迟取有效值的中位数。所有调用流式时长有效且合计至少 1 秒才显示解码速度。
 
 **Antigravity 构成估算**。优先读同一会话的 `transcript_full.jsonl`，缺失时尝试单文件日志。全量分析限 32 MiB，步骤编号须从 0 连续到本轮末次模型调用。上下文采样须在本轮内，总量须与末次调用的输入加输出相等。按最近一个完成的 `CHECKPOINT` 或会话起点统计文本，每 4 个 UTF-8 字节约 1 token。差额列为未分类，超出总量则等比缩放。检查点仅用作估算起点。并行工具的返回内容无法可靠归属，排行按调用次数排序，仅估算参数。思考文本占用与计费用量分别展示。
 
-**展示**。Claude 构成图默认仅画已占用分类，报告一致时可切换整个窗口。预留、剩余与按需加载分别列出，旧报告注明时间。缓存命中率只用明确报告的缓存读取数 / 全部输入。
+**展示**。顶部上下文卡片统一承载用量进度条与可折叠的构成区：有匹配分类构成时进度条按分类配色分段，默认收起树图与图例以优先露出缓存与吞吐指标，点击进度条或卡片内标题行就地展开；展开后默认仅画已占用分类、支持点击色块缩放，报告一致时可切换整个窗口。预留、剩余与按需加载分别列出，旧报告注明时间。缓存命中率只用明确报告的缓存读取数 / 全部输入。
 
 来源：[Orca 上下文类型](https://github.com/stablyai/orca/blob/v1.4.274/src/shared/agent-session/conversation-context/agent-session-context-usage.ts)、[ACP 窗口快照](https://github.com/stablyai/orca/blob/v1.4.274/src/main/acp/timeline/acp-context-usage.ts)、[整轮计时](https://github.com/stablyai/orca/blob/v1.4.274/src/shared/agent-session/view/structured-agent-session-turn-timing.ts)。这些本机存储不是稳定的公开 API，更新 Orca 或 Agent 后需复测。
