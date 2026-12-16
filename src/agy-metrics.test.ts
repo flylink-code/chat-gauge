@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -371,4 +372,34 @@ test('uses the full transcript after a checkpoint, retaining earlier usage but d
   assert.equal(partial?.thread, undefined)
   assert.equal(partial?.analysis, undefined)
   assert.equal(partial?.turn?.total, 210)
+}))
+
+test('reads isolated Orca agy-sessions homes and tolerates resumed turn startup delay', () => fixture(async home => {
+  const sessionId = '11111111-1111-1111-1111-111111111111'
+  const hash = createHash('sha256').update(sessionId).digest('hex').slice(0, 32)
+  const appData = join(home, 'appdata')
+  const agyRoot = join(appData, 'orca', 'agy-sessions', hash)
+  const logs = join(agyRoot, 'brain', nativeId, '.system_generated', 'logs')
+  await mkdir(join(logs, 'chunks', 'transcript'), { recursive: true })
+  const rows = [
+    user(t0 + 4500),
+    planner(1, t0 + 5000, 50, { input_tokens: 10, cache_read_tokens: 0, tool_calls: [{ name: 'read_file', args: { path: 'private' } }] }),
+    generic(2, t0 + 6000),
+    planner(3, t0 + 7000, 50, { input_tokens: 15, cache_read_tokens: 85, content: 'private' })
+  ]
+  const bytes = text(rows)
+  await writeFile(join(logs, 'transcript.jsonl'), bytes)
+  await writeFile(join(logs, 'transcript_full.jsonl'), bytes)
+  await writeFile(join(logs, 'chunks', 'transcript', '00000000.jsonl'), bytes)
+
+  const resumedTurn = turn(t0, 9000, t0 + 9000)
+  const rate = await readAgyRate(record(home, { sessionId }), resumedTurn, appData)
+  assert.equal(rate?.outputTokens, 100)
+  assert.equal(rate?.agy?.lastTotal, 150)
+  assert.equal(rate?.agy?.analysis?.categories.reduce((n, row) => n + row.tokens, 0), 150)
+  assert.equal(rate?.agy?.analysis?.tools[0].name, 'read_file')
+
+  // Duplicating the same nativeId under GEMINI_HOME makes the source ambiguous.
+  await writeSession(home, rows)
+  assert.equal(await readAgyRate(record(home, { sessionId }), resumedTurn, appData), null)
 }))

@@ -1,5 +1,7 @@
 import { Buffer } from 'node:buffer'
+import { createHash } from 'node:crypto'
 import { lstat, open, readdir, type FileHandle } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { isAbsolute, join, resolve, sep } from 'node:path'
 import { readGenCalls, type CallCounts } from './agy-gen'
 import { analyzeAgyHistory, sumUsage } from './agy-history'
@@ -25,7 +27,7 @@ export type AgyStep = {
   model: string | null
 }
 
-type Binding = { nativeId: string; home: string }
+type Binding = { nativeId: string; home: string; sessionId: string | null }
 
 type Row = {
   type: string
@@ -90,7 +92,8 @@ function decodeBinding(record: unknown): Binding | null {
   // must be the same link; otherwise the chain tail is not the current session.
   if (isRecord(record.lease) && typeof record.lease.provenHandleLinkId === 'string' &&
       typeof link.linkId === 'string' && record.lease.provenHandleLinkId !== link.linkId) return null
-  return { nativeId: handle.nativeId, home: home.path }
+  const sessionId = typeof record.sessionId === 'string' && UUID.test(record.sessionId) ? record.sessionId : null
+  return { nativeId: handle.nativeId, home: home.path, sessionId }
 }
 
 async function realDirectory(path: string): Promise<boolean> {
@@ -248,10 +251,12 @@ function isFinalPlanner(row: Row): boolean {
 type Bound = { turn: AgyTurn; steps: (AgyStep & CallCounts)[]; outputTokens: number }
 
 function bind(rows: Row[], turn: AgyTurn): Bound | null {
-  // The transcript timestamp is whole seconds. A unique USER_INPUT within that
-  // precision of Orca's exact startedAt proves which prompt began this turn.
+  // The transcript timestamp is whole seconds, and a resumed/cold-started agy
+  // runtime may record USER_INPUT a few seconds after Orca's startedAt. A
+  // unique USER_INPUT inside [startedAt - MATCH_MS, completedAt] proves which
+  // prompt began this turn without matching neighbouring turns.
   const candidates = rows.filter((row) =>
-    row.type === 'USER_INPUT' && row.at !== null && Math.abs(row.at - turn.startedAt) < MATCH_MS)
+    row.type === 'USER_INPUT' && row.at !== null && row.at >= turn.startedAt - MATCH_MS && row.at <= turn.completedAt)
   if (candidates.length !== 1) return null
   const start = rows.indexOf(candidates[0])
   let end = start + 1
@@ -298,14 +303,21 @@ function bind(rows: Row[], turn: AgyTurn): Bound | null {
 
 type Located = { bound: Bound; database: string; logs: string; transcript: Evidence }
 
-async function readBound(record: unknown, turn: AgyTurn): Promise<Located | null> {
+const defaultAppData = () => process.env.APPDATA || join(homedir(), 'AppData', 'Roaming')
+
+async function readBound(record: unknown, turn: AgyTurn, appData: string | null = defaultAppData()): Promise<Located | null> {
   const binding = decodeBinding(record)
   const window = decodeTurn(turn)
   if (!binding || !window) return null
   const home = resolve(binding.home)
+  const roots = new Set<string>(BRAIN_ROOTS.map((root) => join(home, root)))
+  if (binding.sessionId && appData && isAbsolute(appData)) {
+    const hash = createHash('sha256').update(binding.sessionId).digest('hex').slice(0, 32)
+    roots.add(resolve(appData, 'orca', 'agy-sessions', hash))
+  }
   const evidence: { root: string; found: Evidence }[] = []
-  for (const root of BRAIN_ROOTS) {
-    const found = await sessionEvidence(join(home, root), binding.nativeId)
+  for (const root of roots) {
+    const found = await sessionEvidence(root, binding.nativeId)
     if (found) evidence.push({ root, found })
   }
   // Two live homes for one native ID make the primary transcript ambiguous.
@@ -315,7 +327,7 @@ async function readBound(record: unknown, turn: AgyTurn): Promise<Located | null
   const rows = parseRows(bytes)
   const bound = rows ? bind(rows, window) : null
   if (!bound) return null
-  const root = join(home, evidence[0].root)
+  const root = evidence[0].root
   return { bound, database: join(root, 'conversations', `${binding.nativeId}.db`),
     logs: join(root, 'brain', binding.nativeId, '.system_generated', 'logs'), transcript: evidence[0].found }
 }
@@ -340,9 +352,9 @@ async function history(located: Located) {
  * files for that native ID under the record's GEMINI_HOME; it never consults a
  * shared or "latest" transcript and makes no model calls.
  */
-export async function readAgyRate(record: unknown, turn: AgyTurn): Promise<ProviderRate | null> {
+export async function readAgyRate(record: unknown, turn: AgyTurn, appData?: string | null): Promise<ProviderRate | null> {
   try {
-    const located = await readBound(record, turn)
+    const located = await readBound(record, turn, appData)
     if (!located) return null
     const { bound } = located
     const rate: ProviderRate = {
@@ -387,9 +399,9 @@ export async function readAgyRate(record: unknown, turn: AgyTurn): Promise<Provi
  * only as evidence for the aggregate count, never as a per-step timer. The real
  * per-call timing comes from `gen_metadata`, see `readAgyRate().decode`.
  */
-export async function readAgySteps(record: unknown, turn: AgyTurn): Promise<AgyStep[] | null> {
+export async function readAgySteps(record: unknown, turn: AgyTurn, appData?: string | null): Promise<AgyStep[] | null> {
   try {
-    const located = await readBound(record, turn)
+    const located = await readBound(record, turn, appData)
     return located ? located.bound.steps.map(({ step, createdAt, outputTokens, model }) => ({ step, createdAt, outputTokens, model })) : null
   } catch {
     return null

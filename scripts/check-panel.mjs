@@ -702,15 +702,21 @@ const inspectScript = `(() => {
   const plotRect = plot ? rectOf(plot) : null;
   const tiles = plot ? [...plot.querySelectorAll('.cg-tile')].map((e) => ({ rect: rectOf(e), style: { top: e.style.top, left: e.style.left, width: e.style.width, height: e.style.height } })) : [];
   const overflowingTiles = plotRect ? tiles.filter(({ rect: t }) => t.x < plotRect.x - 1 || t.y < plotRect.y - 1 || t.right > plotRect.right + 1 || t.bottom > plotRect.bottom + 1) : [];
+  const bar = q('#overview .bar');
+  const barSegs = bar ? [...bar.querySelectorAll('.seg')] : [];
+  const mapView = q('#map-view');
   const map = plot ? {
     rect: plotRect,
     plot: { styleHeight: plot.style.height, clientWidth: plot.clientWidth, clientHeight: plot.clientHeight, scrollWidth: plot.scrollWidth, scrollHeight: plot.scrollHeight },
     tiles,
     overflowingTiles,
+    inOverview: !!(overview && mapView && overview.contains(mapView)),
+    hasSummaryBar: !!q('.cg-summary'),
+    barInteractive: !!(bar && bar.classList.contains('bar--interactive')),
+    barSegments: barSegs.length,
     legendRows: document.querySelectorAll('.cg-legend li').length,
     modeButtons: [...document.querySelectorAll('.cg-mode')].map((b) => ({ text: textOf(b), pressed: b.getAttribute('aria-pressed'), disabled: b.getAttribute('aria-disabled') })),
-    toggle: q('.cg-toggle') ? { expanded: q('.cg-toggle').getAttribute('aria-expanded'), label: q('.cg-toggle').getAttribute('aria-label'), rect: rectOf(q('.cg-toggle')) } : null,
-    summary: q('.cg-summary') ? { hidden: q('.cg-summary').hidden, text: textOf(q('.cg-summary')), rect: rectOf(q('.cg-summary')) } : null,
+    toggle: q('.cg-toggle') ? { expanded: q('.cg-toggle').getAttribute('aria-expanded'), text: textOf(q('.cg-toggle')), rect: rectOf(q('.cg-toggle')) } : null,
     bodyHidden: q('.cg-body') ? q('.cg-body').hidden : null,
     zoomBack: q('.cg-zoom-back') ? textOf(q('.cg-zoom-back')) : null
   } : null;
@@ -733,7 +739,7 @@ const inspectScript = `(() => {
     tabs: tablist ? { hidden: tablist.hidden, rect: rectOf(tablist), items: [...tablist.querySelectorAll('[role=tab]')].map((b) => ({ id: b.dataset.id, text: norm(b.textContent), title: b.title, selected: b.getAttribute('aria-selected') === 'true', tabIndex: b.tabIndex, rect: rectOf(b) })) } : null,
     tabCount: document.querySelectorAll('#tabs [role=tab]').length,
     heading: textOf(q('#session h1')),
-    overview: overview ? { text: textOf(overview), rect: rectOf(overview), html: overview.innerHTML.slice(0, 3000) } : null,
+    overview: overview ? { text: textOf(overview), rect: rectOf(overview), html: overview.innerHTML.slice(0, 3000), barInteractive: !!(bar && bar.classList.contains('bar--interactive')), barSegments: barSegs.length } : null,
     metrics: metrics ? { text: textOf(metrics), rect: rectOf(metrics), html: metrics.innerHTML.slice(0, 4000) } : null,
     bodyText: norm(document.body.innerText).slice(0, 8000),
     statusText: norm(document.querySelector('#content [role="status"]')?.innerText || ''),
@@ -828,7 +834,7 @@ function checkCase({ scenario, theme, width, view, beforeSwitch, afterSwitch, ex
     add('Antigravity tool ranking', view.analysis.includes('read_file'), view.analysis)
   }
   if (scenario === 'codex') {
-    add('Codex estimation label', /estimated categories|分类为估算值|分類為估算值/i.test(view.bodyText), view.bodyText)
+    add('Codex estimation label', /estimated(?: categories)?|估算/i.test(view.bodyText) && (!mapInteraction?.expanded?.bodyNote || /estimated categories|分类为估算值|分類為估算值/i.test(mapInteraction.expanded.bodyNote)), { body: view.bodyText.slice(0, 260), bodyNote: mapInteraction?.expanded?.bodyNote })
     add('Codex tool ranking and compression history', view.analysis?.includes('exec_command') && hasNumber(view.analysis, 93200) && hasNumber(view.analysis, 9500), view.analysis)
     add('Codex first token latency', metricsText.includes('1.234 s'), metricsText)
     add('Codex turn and thread usage', [157, 6000, 30300, 1244567].every(n => hasNumber(view.bodyText, n)), view.bodyText)
@@ -869,25 +875,26 @@ function checkCase({ scenario, theme, width, view, beforeSwitch, afterSwitch, ex
     soft('breakdown absence explained', /(has not reported|without a breakdown|no breakdown|no category|未报告|没有分类|无分类|不提供)/i.test(view.bodyText), 'searched body text for a breakdown-unavailable message')
   }
   if (expected.map) {
-    add('context map rendered', !!view.map && view.map.tiles.length > 0, view.map ? `${view.map.tiles.length} tile(s)` : 'no .cg-plot')
-    // A very small tile's CSS padding can exceed its computed height, so its border box is
-    // clipped by .cg-plot's overflow:hidden. That is a visual edge case, not page overflow.
-    soft('map tiles stay inside the plot', !!view.map && view.map.overflowingTiles.length === 0, view.map ? view.map.overflowingTiles.slice(0, 6) : 'no .cg-plot')
+    add('unified overview context bar with category segments', !!view.map && view.map.inOverview && !view.map.hasSummaryBar && view.map.barInteractive && view.map.barSegments >= expected.legendRows, view.map ? { inOverview: view.map.inOverview, hasSummaryBar: view.map.hasSummaryBar, barInteractive: view.map.barInteractive, barSegments: view.map.barSegments } : 'no .cg-plot')
+    add('map starts collapsed inside overview', !!view.map?.toggle && view.map.toggle.expanded === 'false' && view.map.bodyHidden === true, view.map ? { toggle: view.map.toggle, bodyHidden: view.map.bodyHidden } : 'no .cg-plot')
     add('map legend rows', !!view.map && view.map.legendRows >= expected.legendRows, view.map ? `${view.map.legendRows} row(s), expected >= ${expected.legendRows}` : 'no .cg-plot')
     add('map mode controls', !!view.map && view.map.modeButtons.length >= 2, view.map ? view.map.modeButtons : 'no .cg-plot')
-    add('map collapse toggle starts expanded', !!view.map?.toggle && view.map.toggle.expanded === 'true' && view.map.bodyHidden === false && view.map.summary?.hidden === true, view.map ? { toggle: view.map.toggle, summary: view.map.summary, bodyHidden: view.map.bodyHidden } : 'no .cg-plot')
     if (mapInteraction) {
-      const collapsed = mapInteraction.collapsed || {}
-      add('map collapses to summary bar', collapsed.expanded === 'false' && collapsed.summaryVisible && collapsed.bodyHidden && collapsed.height < collapsed.beforeHeight, collapsed)
-      add('map summary shows tokens', /\d/.test(collapsed.summaryText || ''), collapsed.summaryText)
-      add('map expands from summary', mapInteraction.expandedAfter?.expanded === 'true' && mapInteraction.expandedAfter?.bodyHidden === false && mapInteraction.expandedAfter?.tiles > 0, mapInteraction.expandedAfter)
+      const expanded = mapInteraction.expanded || {}
+      add('bar click expands context map', expanded.expanded === 'true' && expanded.bodyHidden === false && expanded.tiles > 0 && expanded.height > mapInteraction.beforeHeight, expanded)
+      // A very small tile's CSS padding can exceed its computed height, so its border box is
+      // clipped by .cg-plot's overflow:hidden. That is a visual edge case, not page overflow.
+      soft('map tiles stay inside the plot', expanded.overflowingTiles === 0, expanded.overflowingTiles)
       if (mapInteraction.zoom) {
         add('map tile zoom and back', mapInteraction.zoom.back && mapInteraction.zoom.zoomedTiles > 0 && mapInteraction.zoom.restoredTiles > 0 && !mapInteraction.zoom.backAfter, mapInteraction.zoom)
       }
+      const collapsedAfter = mapInteraction.collapsedAfter || {}
+      add('map collapses back via toggle', collapsedAfter.expanded === 'false' && collapsedAfter.bodyHidden === true && collapsedAfter.height < expanded.height, collapsedAfter)
     }
   }
   if (expected.mapMissing) {
     add('no map without a breakdown', !view.map, view.map ? `${view.map.tiles.length} unexpected tile(s)` : '')
+    if (view.overview) add('bar stays plain without breakdown', !view.overview.barInteractive && view.overview.barSegments === 0, { barInteractive: view.overview.barInteractive, barSegments: view.overview.barSegments })
   }
   if (expected.unavailableMessage) {
     soft('source/unavailable message present', expected.unavailableMessage.test(view.bodyText), 'searched body text')
@@ -1069,25 +1076,22 @@ async function main() {
         mapInteraction = await evaluate(cdp, `(async () => {
           const wait = () => new Promise((r) => setTimeout(r, 140));
           const $ = (s) => document.querySelector(s);
-          const root = $('.chat-gauge-map');
-          const beforeHeight = root ? root.getBoundingClientRect().height : 0;
+          const overview = $('#overview');
+          const beforeHeight = overview ? overview.getBoundingClientRect().height : 0;
+          const bar = $('#overview .bar');
           const btn = $('.cg-toggle');
-          btn.click(); await wait();
-          const summary = $('.cg-summary');
-          const body = $('.cg-body');
-          const collapsed = {
+          (bar || btn).click(); await wait();
+          const plot = $('.cg-plot');
+          const plotRect = plot ? plot.getBoundingClientRect() : null;
+          const tileRects = plot ? [...plot.querySelectorAll('.cg-tile')].map((e) => e.getBoundingClientRect()) : [];
+          const overflowingTiles = plotRect ? tileRects.filter((t) => t.left < plotRect.left - 1 || t.top < plotRect.top - 1 || t.right > plotRect.right + 1 || t.bottom > plotRect.bottom + 1).length : 0;
+          const expanded = {
             expanded: btn.getAttribute('aria-expanded'),
-            summaryVisible: !!summary && !summary.hidden && summary.getBoundingClientRect().height > 0,
-            summaryText: summary ? (summary.innerText || summary.textContent || '').replace(/\\s+/g, ' ').trim() : '',
-            bodyHidden: !!body && body.hidden,
-            height: root ? root.getBoundingClientRect().height : 0,
-            beforeHeight
-          };
-          if (summary) summary.click(); await wait();
-          const expandedAfter = {
-            expanded: $('.cg-toggle')?.getAttribute('aria-expanded'),
             bodyHidden: $('.cg-body')?.hidden,
-            tiles: document.querySelectorAll('.cg-plot .cg-tile').length
+            bodyNote: ($('.cg-body-note')?.innerText || $('.cg-body-note')?.textContent || '').trim(),
+            tiles: tileRects.length,
+            overflowingTiles,
+            height: overview ? overview.getBoundingClientRect().height : 0
           };
           let zoom = null;
           const tile = $('.cg-plot .cg-tile[role="button"]');
@@ -1106,7 +1110,23 @@ async function main() {
               backAfter: !!$('.cg-zoom-back')
             };
           }
-          return { collapsed, expandedAfter, zoom };
+          return { beforeHeight, expanded, zoom };
+        })()`, true)
+        if (opts.screenshots && width === 320 && (theme === 'light' || theme === 'dark')) {
+          const shot = await cdp.send('Page.captureScreenshot', { format: 'png', fromSurface: true, captureBeyondViewport: false })
+          await fsp.writeFile(path.join(OUT_DIR, `${scenario}-${theme}-${width}-expanded.png`), Buffer.from(shot.data, 'base64'))
+        }
+        mapInteraction.collapsedAfter = await evaluate(cdp, `(async () => {
+          const wait = () => new Promise((r) => setTimeout(r, 140));
+          const $ = (s) => document.querySelector(s);
+          const overview = $('#overview');
+          const btn = $('.cg-toggle');
+          btn.click(); await wait();
+          return {
+            expanded: btn.getAttribute('aria-expanded'),
+            bodyHidden: $('.cg-body')?.hidden,
+            height: overview ? overview.getBoundingClientRect().height : 0
+          };
         })()`, true)
       }
 
