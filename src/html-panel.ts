@@ -2,14 +2,32 @@ import { agentLabel, compact, count, metrics } from './format'
 import { contextCopy, localTimestamp, messages, resolveLocale } from './i18n'
 import { emptySnapshot, type Snapshot, type ContextAnalysis } from './protocol'
 import { analysisCopy, categoryNames } from './codex-copy'
-import { disposeMap, renderMap } from './html-map'
+import { analyzeBreakdown, barSegments, disposeMap, renderMap, type MapHandle } from './html-map'
 import { agyCopy, codexCopy, rateCopy } from './rate-copy'
 import type { TokenUsage } from './provider-rate'
 
 const extra = {
-  en: { why: 'Why is this unavailable?', na: 'Unavailable', noMap: 'No category breakdown', buffer: 'Reserved for compaction', manual: 'Custom limit', failed: 'Could not switch chats.' },
-  'zh-CN': { why: '为什么没有？', na: '暂无', noMap: '没有分类明细', buffer: '压缩预留', manual: '手动上限', failed: '未能切换对话。' },
-  'zh-TW': { why: '為什麼沒有？', na: '暫無', noMap: '沒有分類明細', buffer: '壓縮預留', manual: '手動上限', failed: '未能切換對話。' }
+  en: {
+    why: 'Why is this unavailable?', na: 'Unavailable', noMap: 'No category breakdown',
+    buffer: 'Reserved for compaction', manual: 'Custom limit', failed: 'Could not switch chats.',
+    expand: 'Click to expand context breakdown', collapse: 'Click to collapse context breakdown',
+    categories: (n: number) => n === 1 ? '1 category' : `${n} categories`,
+    estimatedCategories: (n: number) => `Estimated · ${n}`
+  },
+  'zh-CN': {
+    why: '为什么没有？', na: '暂无', noMap: '没有分类明细',
+    buffer: '压缩预留', manual: '手动上限', failed: '未能切换对话。',
+    expand: '点击展开上下文构成', collapse: '点击收起上下文构成',
+    categories: (n: number) => `${n} 项分类`,
+    estimatedCategories: (n: number) => `估算 · ${n} 项`
+  },
+  'zh-TW': {
+    why: '為什麼沒有？', na: '暫無', noMap: '沒有分類明細',
+    buffer: '壓縮預留', manual: '手動上限', failed: '未能切換對話。',
+    expand: '點擊展開上下文構成', collapse: '點擊收起上下文構成',
+    categories: (n: number) => `${n} 項分類`,
+    estimatedCategories: (n: number) => `估算 · ${n} 項`
+  }
 }
 const stateLabels = new Map(Object.entries({ working: 'working', done: 'idle', waiting: 'waitingState', blocked: 'blocked' } as const))
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text?: string) {
@@ -85,7 +103,7 @@ function usageTable(turn: TokenUsage, thread: TokenUsage | undefined, locale: Sn
 const session = document.getElementById('session')!, tabs = document.getElementById('tabs')!, content = document.getElementById('content')!
 let snapshot: Snapshot = { ...emptySnapshot, locale: resolveLocale('auto', window.orca?.locale) }
 let mode: 'used' | 'window' = 'used'
-let mapCollapsed = false
+let mapCollapsed = true
 let revision = 0, tabsKey = ''
 let mountedMap: HTMLElement | null = null
 const tabError = el('p','note'); tabError.setAttribute('role','alert'); tabError.hidden = true; tabs.after(tabError)
@@ -145,6 +163,36 @@ function paint() {
   if (!chat || (m.used === null && !sample && !snapshot.turn && !m.rate)) {
     const p = el('p','notice',t[phase]); p.setAttribute('role','status'); frag.append(p)
   } else {
+    const codex = snapshot.providerRate?.codex
+    const gravity = agy ? snapshot.providerRate?.agy : undefined
+    const provider = codex ?? gravity
+    const labels = agyCopy[locale]
+    const copy = codexCopy[locale]
+    const usage = provider?.turn
+    const matched = gravity && snapshot.turn && gravity.lastTotal === m.used && context &&
+      context.capturedAt >= snapshot.turn.startedAt && context.capturedAt <= snapshot.turn.completedAt
+    const analysis = matched ? gravity.analysis : chat.agent === 'codex' ? snapshot.codexContext : undefined
+    const estimated = analysis?.categories.map(row => ({ name: categoryNames[locale][row.key], tokens: row.tokens }))
+    const categories = m.breakdown?.categories ?? estimated
+    const hasCategories = Boolean(context && context.kind !== 'unknown' && categories?.length)
+    const isMapAgent = chat.agent === 'claude' || chat.agent === 'codex' || agy
+    const mapWindowTokens = hasCategories && context && context.kind !== 'unknown'
+      ? (m.breakdown ? context.windowTokens : m.window)
+      : null
+    const mapCategories = hasCategories && categories && context && context.kind !== 'unknown'
+      ? (!m.breakdown && mapWindowTokens && mapWindowTokens > context.usedTokens
+        ? [...categories, { name: 'Free space', tokens: mapWindowTokens - context.usedTokens }]
+        : categories)
+      : null
+    const mapBreakdown = hasCategories && isMapAgent && mapCategories && context && context.kind !== 'unknown'
+      ? { at: context.capturedAt, categories: mapCategories, usedTokens: context.usedTokens, windowTokens: mapWindowTokens }
+      : null
+    const mapSummary = mapBreakdown ? analyzeBreakdown(mapBreakdown) : null
+    const breakdownMatches = Boolean(
+      mapSummary && mapSummary.occupied.length > 0 && context && context.kind !== 'unknown' &&
+      (m.breakdown ? m.breakdown.at === m.contextAt : m.used === context.usedTokens)
+    )
+
     const overview = el('section'); overview.id = 'overview'
     const head = el('div','headrow'); head.append(el('h2','',t.context)); overview.append(head)
     if (m.percent !== null) {
@@ -152,25 +200,87 @@ function paint() {
     }
     const hero = el('div','hero'); hero.append(el('b','',m.used === null ? '—' : compact(m.used)), el('span','unit',m.window ? `/ ${compact(m.window)} ${t.tokens}` : t.tokens)); overview.append(hero)
     let reserve = 0
+    let bar: HTMLElement | null = null
+    let mapHandle: MapHandle | null = null
     if (m.percent !== null && m.window && m.used !== null) {
-      const bar = el('div','bar'); bar.setAttribute('role','meter'); bar.setAttribute('aria-label',t.contextUsed); bar.setAttribute('aria-valuemin','0'); bar.setAttribute('aria-valuemax',String(m.window)); bar.setAttribute('aria-valuenow',String(Math.min(m.used,m.window))); bar.setAttribute('aria-valuetext',`${count(m.used)} / ${count(m.window)} ${t.tokens}`)
-      const fill = el('span','fill'); fill.style.width = `${Math.min(100,m.used/m.window*100)}%`; bar.append(fill)
+      bar = el('div', mapBreakdown ? 'bar bar--interactive' : 'bar')
+      bar.setAttribute('role','meter'); bar.setAttribute('aria-label',t.contextUsed); bar.setAttribute('aria-valuemin','0'); bar.setAttribute('aria-valuemax',String(m.window)); bar.setAttribute('aria-valuenow',String(Math.min(m.used,m.window))); bar.setAttribute('aria-valuetext',`${count(m.used)} / ${count(m.window)} ${t.tokens}`)
+      const usedPct = Math.min(100, m.used / m.window * 100)
+      if (breakdownMatches && mapSummary) {
+        const fill = el('span', 'fill segmented')
+        fill.style.width = `${usedPct}%`
+        for (const segment of barSegments(mapSummary, m.window)) {
+          const seg = el('span', 'seg')
+          seg.style.flexGrow = String(segment.tokens)
+          seg.style.backgroundColor = segment.color
+          const pct = segment.windowPercent > 0 && segment.windowPercent < 0.05 ? '<0.1%' : `${segment.windowPercent.toFixed(1)}%`
+          seg.title = `${segment.index} · ${segment.name} · ${count(segment.tokens)} ${t.tokens} (${pct})`
+          fill.append(seg)
+        }
+        bar.append(fill)
+      } else {
+        const fill = el('span','fill'); fill.style.width = `${usedPct}%`; bar.append(fill)
+      }
       if (context?.kind === 'report' && m.breakdown?.at === m.contextAt && context.windowTokens === m.window) {
         const n = context.categories?.filter(a => !a.deferred && /^autocompact buffer$/i.test(a.name)).reduce((s,a)=>s+a.tokens,0) ?? 0
-        if (n > 0 && n <= (m.free ?? 0)) { reserve = n; const r = el('span','reserve'); r.style.width = `${n/m.window*100}%`; bar.append(r) }
+        if (n > 0 && n <= (m.free ?? 0)) {
+          reserve = n
+          const r = el('span','reserve')
+          r.style.width = `${n/m.window*100}%`
+          r.title = `${x.buffer} · ${count(n)} ${t.tokens}`
+          bar.append(r)
+        }
+      }
+      if (mapBreakdown) {
+        bar.title = mapCollapsed ? x.expand : x.collapse
+        bar.onclick = () => mapHandle?.toggle()
       }
       overview.append(bar)
     }
     const facts = el('div','facts'); if (m.used !== null) facts.append(el('span','',`${t.used} ${count(m.used)}`)); if (m.free !== null) facts.append(el('span','',`${c.free} ${count(m.free)}`)); overview.append(facts)
     overview.append(el('p','note',[m.used === null ? t.contextUnavailable : m.contextEstimated ? t.estimated : t.reported, !m.window ? t.windowUnknown : snapshot.windowTokens ? `${x.manual} ${count(m.window)}` : `${t.windowLimit} ${count(m.window)}`,reserve ? `${x.buffer} ${compact(reserve)}` : '', m.contextAt ? localTimestamp(m.contextAt,locale) : ''].filter(Boolean).join(' · ')))
+    if (mapBreakdown && mapSummary) {
+      const section = el('div', 'overview-breakdown')
+      section.id = 'map-view'
+      overview.append(section)
+      mountedMap = section
+      let collapsedHint = ''
+      let bodyNote: string | undefined
+      if (m.breakdown) {
+        if (m.breakdown.at === m.contextAt) {
+          collapsedHint = mapSummary.occupied.length ? x.categories(mapSummary.occupied.length) : ''
+        } else {
+          const prev = `${c.previous} · ${localTimestamp(m.breakdown.at, locale)}`
+          collapsedHint = prev
+          bodyNote = prev
+        }
+      } else {
+        const estCopy = agy ? labels : analysisCopy[locale]
+        collapsedHint = mapSummary.occupied.length ? x.estimatedCategories(mapSummary.occupied.length) : ''
+        bodyNote = analysis?.scaled ? estCopy.scaled : estCopy.estimate
+      }
+      const interactiveBar = bar
+      mapHandle = renderMap(section, mapBreakdown, locale, mode, next => { mode = next; paint() }, {
+        collapsed: mapCollapsed,
+        collapsedHint,
+        bodyNote,
+        onToggle: next => {
+          mapCollapsed = next
+          if (interactiveBar) interactiveBar.title = next ? x.expand : x.collapse
+        }
+      })
+    } else if (hasCategories && m.breakdown) {
+      const plain = el('details', 'overview-breakdown')
+      plain.dataset.state = 'breakdown'
+      plain.append(el('summary', '', c.breakdown))
+      if (m.breakdown.at !== m.contextAt) {
+        plain.append(el('p', 'note report-at', `${c.previous} · ${localTimestamp(m.breakdown.at, locale)}`))
+      }
+      for (const row of m.breakdown.categories) plain.append(el('p', 'note', `${row.name}${row.deferred ? ` · ${c.deferred}` : ''}: ${count(row.tokens)}`))
+      overview.append(plain)
+    }
     frag.append(overview)
     const cards = el('div'); cards.id = 'metrics'
-    const codex = snapshot.providerRate?.codex
-    const gravity = agy ? snapshot.providerRate?.agy : undefined
-    const provider = codex ?? gravity
-    const labels = agyCopy[locale]
-    const copy = codexCopy[locale]
-    const usage = provider?.turn
     if (usage && usage.cached !== null && usage.input > 0) {
       const card = el('section', 'metric')
       card.append(el('h2', '', c.cache), el('b', 'reading', `${(100 * usage.cached / usage.input).toFixed(1)}%`),
@@ -202,34 +312,9 @@ function paint() {
       const clock = el('section','metric'); clock.append(el('h2','',rateCopy[locale].elapsed),el('b','reading',`${(snapshot.turn.durationMs/1000).toFixed(2)} s`),el('p','note',`${rateCopy[locale].finished} · ${localTimestamp(snapshot.turn.completedAt,locale)}`)); cards.append(clock)
     }
     frag.append(cards)
-    const matched = gravity && snapshot.turn && gravity.lastTotal === m.used && context &&
-      context.capturedAt >= snapshot.turn.startedAt && context.capturedAt <= snapshot.turn.completedAt
-    const analysis = matched ? gravity.analysis : chat.agent === 'codex' ? snapshot.codexContext : undefined
-    const estimated = analysis?.categories.map(row => ({ name: categoryNames[locale][row.key], tokens: row.tokens }))
-    const categories = m.breakdown?.categories ?? estimated
-    if (context && context.kind !== 'unknown' && categories?.length) {
-      const section = el('section')
-      section.id = 'map-view'
-      frag.append(section)
-      if (chat.agent === 'claude' || chat.agent === 'codex' || agy) {
-        const windowTokens = m.breakdown ? context.windowTokens : m.window
-        if (!m.breakdown && windowTokens && windowTokens > context.usedTokens) {
-          categories.push({ name: 'Free space', tokens: windowTokens - context.usedTokens })
-        }
-        mountedMap = section
-        renderMap(section, { at: context.capturedAt, categories, usedTokens: context.usedTokens, windowTokens }, locale, mode, next => { mode = next; paint() }, { collapsed: mapCollapsed, onToggle: next => { mapCollapsed = next } })
-      } else if (m.breakdown) {
-        section.append(el('h2', '', c.breakdown))
-        for (const row of m.breakdown.categories) section.append(el('p', 'note', `${row.name}${row.deferred ? ` · ${c.deferred}` : ''}: ${count(row.tokens)}`))
-      }
-      if (m.breakdown) {
-        section.append(el('p', 'note report-at', `${m.breakdown.at === m.contextAt ? t.reported : c.previous} · ${localTimestamp(m.breakdown.at, locale)}`))
-      } else {
-        const copy = agy ? labels : analysisCopy[locale]
-        section.prepend(el('p', 'note cg-estimate', analysis?.scaled ? copy.scaled : copy.estimate))
-      }
-      if (analysis) frag.append(contextDetails(analysis, locale, agy))
-    } else if (m.used !== null) {
+    if (hasCategories && analysis) {
+      frag.append(contextDetails(analysis, locale, agy))
+    } else if (!hasCategories && m.used !== null) {
       const note = el('aside', 'notice')
       note.append(el('strong', '', x.noMap), el('p', 'note', gravity ? labels.unavailable : agy ? c.agy : c.missing))
       frag.append(note)
@@ -278,7 +363,7 @@ function pair(label: string, value: string) {
 
 function accept(next: Snapshot) {
   if (next.selected !== snapshot.selected) {
-    mode = 'used'; mapCollapsed = false; failure(''); content.replaceChildren()
+    mode = 'used'; mapCollapsed = true; failure(''); content.replaceChildren()
   }
   snapshot=next; paint()
 }

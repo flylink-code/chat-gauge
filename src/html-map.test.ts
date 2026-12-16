@@ -1,6 +1,6 @@
 import { assert, test } from 'orca/testing'
 import {
-  analyzeBreakdown, colorFor, darkTextFor, layoutChart, legendModel, mapHeightFor,
+  analyzeBreakdown, barSegments, colorFor, darkTextFor, layoutChart, legendModel, mapHeightFor,
   squarify, tileDetail, tileKey, tileText, zoomChart, type ChartModel, type MapBreakdown
 } from './html-map'
 
@@ -270,4 +270,18 @@ test('tiles have stable keys and zoom into merged groups or a single tile', () =
   assert.equal(single.rects[0].width, model.width)
   assert.equal(single.rects[0].height, model.height)
   assert.equal(zoomChart(model, 'category-999'), null)
+})
+
+test('barSegments maps occupied categories to stable colors and window shares', () => {
+  const summary = analyzeBreakdown(real)
+  const segments = barSegments(summary, 400_000)
+  assert.equal(segments.length, 6)
+  assert.deepEqual(segments[0], {
+    index: 1, name: 'Messages', tokens: 258_593,
+    color: 'var(--cg-c1)', windowPercent: 258_593 / 400_000 * 100
+  })
+  assert.equal(segments[1].name, 'System tools')
+  assert.equal(segments[1].color, 'var(--cg-c2)')
+  assert.ok(segments.every(({ name }) => !/free space|autocompact buffer|deferred/i.test(name)))
+  assert.equal(barSegments(summary, 0)[0].windowPercent, 0)
 })

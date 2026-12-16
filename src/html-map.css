@@ -2,6 +2,7 @@
    --muted, --line, --surface, --card and --accent; the categorical slots are
    fixed by category name and validated in light and dark modes. */
 
+:root,
 .chat-gauge-map {
   --cg-c1: #2a78d6;
   --cg-c2: #eb6834;
@@ -14,6 +15,9 @@
   --cg-on-c: #fff;
   --cg-on-c4: #0b0b0b;
   --cg-free: #e6e5df;
+}
+
+.chat-gauge-map {
   display: grid;
   gap: 8px;
   min-width: 0;
@@ -22,6 +26,7 @@
   font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
+:root.dark,
 :root.dark .chat-gauge-map {
   --cg-c1: #3987e5;
   --cg-c2: #d95926;
@@ -37,6 +42,7 @@
 }
 
 @media (prefers-color-scheme: dark) {
+  :root:not(.light):not(.dark),
   :root:not(.light):not(.dark) .chat-gauge-map {
     --cg-c1: #3987e5;
     --cg-c2: #d95926;
@@ -70,83 +76,53 @@
   min-width: 0;
 }
 
-.chat-gauge-map .cg-actions {
+.chat-gauge-map .cg-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  flex: none;
-}
-
-.chat-gauge-map .cg-toggle {
-  display: inline-grid;
-  place-items: center;
-  width: 24px;
-  height: 22px;
-  padding: 0;
-  border: 1px solid var(--line, rgba(11, 11, 11, .12));
-  border-radius: 6px;
+  gap: 5px;
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 2px 0;
+  border: 0;
+  border-radius: 5px;
   background: transparent;
   color: var(--muted, #52514e);
-  font: inherit;
-  font-size: 11px;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.chat-gauge-map .cg-toggle:hover {
-  background: var(--card, #f6f5f2);
-  color: var(--ink, #0b0b0b);
-}
-
-.chat-gauge-map .cg-summary {
-  display: grid;
-  gap: 6px;
-  width: 100%;
-  min-width: 0;
-  padding: 7px 9px;
-  border: 1px solid var(--line, rgba(11, 11, 11, .12));
-  border-radius: 6px;
-  background: var(--card, #f6f5f2);
-  color: var(--ink, #0b0b0b);
   font: inherit;
   text-align: left;
   cursor: pointer;
 }
 
-.chat-gauge-map .cg-summary:hover {
-  border-color: var(--accent, #2a78d6);
-}
-
-.chat-gauge-map .cg-summary-text {
-  display: block;
-  min-width: 0;
-  overflow-wrap: anywhere;
-  color: var(--ink, #0b0b0b);
-  font-size: 12px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.chat-gauge-map .cg-summary-bar {
-  display: flex;
-  gap: 1px;
+.chat-gauge-map.cg-collapsed .cg-toggle {
   width: 100%;
-  height: 8px;
-  border-radius: 999px;
+  flex: 1 1 auto;
+}
+
+.chat-gauge-map .cg-toggle:hover {
+  color: var(--ink, #0b0b0b);
+}
+
+.chat-gauge-map .cg-toggle:hover .cg-title {
+  color: var(--ink, #0b0b0b);
+}
+
+.chat-gauge-map .cg-chevron {
+  flex: none;
+  width: 11px;
+  font-size: 13px;
+  line-height: 1;
+  text-align: center;
+}
+
+.chat-gauge-map .cg-hint {
+  margin-left: auto;
+  min-width: 0;
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--muted, #52514e);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   overflow: hidden;
-  background: var(--line, rgba(11, 11, 11, .12));
-}
-
-.chat-gauge-map .cg-summary-seg {
-  display: block;
-  flex: 0 1 0;
-  min-width: 1px;
-  height: 100%;
-}
-
-.chat-gauge-map .cg-summary-seg.cg-hatch {
-  background-color: var(--cg-free);
-  background-image: repeating-linear-gradient(45deg, transparent 0 3px, color-mix(in srgb, var(--ink, #0b0b0b) 28%, transparent) 3px 4px);
+  text-overflow: ellipsis;
 }
 
 .chat-gauge-map .cg-body {
@@ -156,6 +132,7 @@
 }
 
 .chat-gauge-map .cg-title {
+  flex: none;
   margin: 0;
   font-size: 12px;
   font-weight: 600;

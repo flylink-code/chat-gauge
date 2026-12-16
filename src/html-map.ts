@@ -62,6 +62,26 @@ export type TileText = { primary: string | null; secondary: string | null }
 
 export type TileDetail = { label: string; lines: string[]; aria: string }
 
+export type BarSegment = {
+  index: number
+  name: string
+  tokens: number
+  color: string
+  windowPercent: number
+}
+
+/** Occupied category segments for the unified context window bar. */
+export function barSegments(summary: ReportSummary, windowTokens: number): BarSegment[] {
+  const denom = Number.isFinite(windowTokens) && windowTokens > 0 ? windowTokens : 0
+  return summary.occupied.map((category) => ({
+    index: category.index,
+    name: category.name,
+    tokens: category.tokens,
+    color: colorFor(category.name),
+    windowPercent: denom > 0 ? category.tokens / denom * 100 : 0
+  }))
+}
+
 export type LegendEntry = {
   kind: 'category' | 'free' | 'reserve' | 'deferred'
   name: string
@@ -563,9 +583,17 @@ export function disposeMap(container: HTMLElement): void {
 }
 
 export type MapOptions = {
-  /** Whether the breakdown body starts collapsed to its summary bar. */
+  /** Whether the breakdown body starts collapsed. */
   collapsed?: boolean
   onToggle?: (collapsed: boolean) => void
+  /** Compact hint shown on the header row while collapsed. */
+  collapsedHint?: string
+  /** Optional note shown at the top of the expanded body. */
+  bodyNote?: string
+}
+
+export type MapHandle = {
+  toggle: () => void
 }
 
 /**
@@ -581,8 +609,8 @@ export function renderMap(
   mode: MapMode,
   onMode: (mode: MapMode) => void,
   options: MapOptions = {}
-): void {
-  if (typeof document === 'undefined' || !container) return
+): MapHandle | null {
+  if (typeof document === 'undefined' || !container) return null
   pruneStates()
   disposeMap(container)
   const copy = copyFor(locale)
@@ -597,7 +625,20 @@ export function renderMap(
   root.setAttribute('aria-label', copy.title)
 
   const head = element('div', 'cg-head')
-  const title = element('h2', 'cg-title', copy.title)
+  const toggle = element('button', 'cg-toggle')
+  toggle.type = 'button'
+  toggle.id = 'cg-toggle'
+  const chevron = element('span', 'cg-chevron')
+  chevron.setAttribute('aria-hidden', 'true')
+  const title = element('span', 'cg-title', copy.title)
+  toggle.append(chevron, title)
+  let hint: HTMLElement | null = null
+  if (options.collapsedHint) {
+    hint = element('span', 'cg-hint', options.collapsedHint)
+    hint.title = options.collapsedHint
+    toggle.append(hint)
+  }
+
   const range = element('span', 'cg-seg')
   range.setAttribute('role', 'group')
   range.setAttribute('aria-label', copy.range)
@@ -622,18 +663,14 @@ export function renderMap(
   windowButton.addEventListener('click', () => {
     if (summary.windowAvailable && mode !== 'window') onMode('window')
   })
-  const toggle = element('button', 'cg-toggle')
-  toggle.type = 'button'
-  toggle.id = 'cg-toggle'
-  const actions = element('div', 'cg-actions')
   range.append(usedButton, windowButton)
-  actions.append(range, toggle)
-  head.append(title, actions)
+  head.append(toggle, range)
   root.append(head)
 
   const bodyId = `cg-body-${++instances}`
   const body = element('div', 'cg-body')
   body.id = bodyId
+  if (options.bodyNote) body.append(element('p', 'cg-note cg-body-note', options.bodyNote))
   if (mode === 'window' && !summary.windowAvailable) {
     body.append(element('p', 'cg-note', `${copy.windowUnavailable} ${windowReason(summary.windowState, copy)}`))
   }
@@ -686,61 +723,11 @@ export function renderMap(
     }
     body.append(details)
   }
-  root.append(body)
-
-  const summaryButton = element('button', 'cg-summary')
-  summaryButton.type = 'button'
-  const shownUsed = summary.usedTokens > 0 ? summary.usedTokens : summary.occupiedTokens
-  const windowTokens = summary.windowTokens
-  const summaryText = windowTokens
-    ? `${compact(shownUsed)} / ${compact(windowTokens)} ${copy.tokens} · ${(shownUsed / windowTokens * 100).toFixed(1)}%`
-    : `${compact(shownUsed)} ${copy.tokens}`
-  summaryButton.setAttribute('aria-label', `${copy.expand} · ${summaryText}`)
-  summaryButton.append(element('span', 'cg-summary-text', summaryText))
-  const mini = element('span', 'cg-summary-bar')
-  mini.setAttribute('aria-hidden', 'true')
-  const summaryBase = active === 'window' && windowTokens ? windowTokens : summary.occupiedTokens
-  const summarySegments = [...legend.occupied, ...(active === 'window' ? legend.outside : [])]
-  for (const entry of summarySegments) {
-    if (!(entry.tokens > 0) || !(summaryBase > 0)) continue
-    const segment = element('span', 'cg-summary-seg')
-    segment.style.flexGrow = String(entry.tokens)
-    if (entry.kind === 'free' || entry.kind === 'reserve') segment.classList.add('cg-hatch')
-    else segment.style.backgroundColor = entry.color ?? 'var(--cg-cx)'
-    mini.append(segment)
-  }
-  summaryButton.append(mini)
-  summaryButton.addEventListener('click', () => {
-    if (!collapsedNow) return
-    collapsedNow = false
-    applyCollapsed()
-    options.onToggle?.(false)
-  })
-  root.insertBefore(summaryButton, body)
-  root.append(tip)
-
-  function applyCollapsed(): void {
-    root.classList.toggle('cg-collapsed', collapsedNow)
-    body.hidden = collapsedNow
-    summaryButton.hidden = !collapsedNow
-    range.hidden = collapsedNow
-    toggle.setAttribute('aria-expanded', String(!collapsedNow))
-    toggle.setAttribute('aria-controls', bodyId)
-    toggle.setAttribute('aria-label', collapsedNow ? copy.expand : copy.collapse)
-    toggle.title = collapsedNow ? copy.expand : copy.collapse
-    toggle.textContent = collapsedNow ? '▸' : '▾'
-  }
-  toggle.addEventListener('click', () => {
-    collapsedNow = !collapsedNow
-    applyCollapsed()
-    options.onToggle?.(collapsedNow)
-  })
-  applyCollapsed()
+  root.append(body, tip)
 
   const state: MapState = { container, observer: null, frame: 0, resizeListener: null, fresh: true, disposed: false }
   byContainer.set(container, state)
   live.add(state)
-  container.replaceChildren(root)
 
   let lastWidth = -1
   let retries = 2
@@ -853,7 +840,27 @@ export function renderMap(
     state.frame = requestFrame(() => { state.frame = 0; draw() })
   }
 
-  schedule()
+  function applyCollapsed(): void {
+    root.classList.toggle('cg-collapsed', collapsedNow)
+    body.hidden = collapsedNow
+    range.hidden = collapsedNow
+    if (hint) hint.hidden = !collapsedNow
+    toggle.setAttribute('aria-expanded', String(!collapsedNow))
+    toggle.setAttribute('aria-controls', bodyId)
+    toggle.title = collapsedNow ? copy.expand : copy.collapse
+    chevron.textContent = collapsedNow ? '▸' : '▾'
+    if (!collapsedNow) schedule()
+  }
+
+  const toggleCollapsed = (): void => {
+    collapsedNow = !collapsedNow
+    applyCollapsed()
+    options.onToggle?.(collapsedNow)
+  }
+  toggle.addEventListener('click', toggleCollapsed)
+  container.replaceChildren(root)
+  applyCollapsed()
+
   if (typeof ResizeObserver === 'function') {
     state.observer = new ResizeObserver(schedule)
     state.observer.observe(plot)
@@ -862,4 +869,5 @@ export function renderMap(
     window.addEventListener('resize', schedule)
   }
   schedulePrune()
+  return { toggle: toggleCollapsed }
 }
