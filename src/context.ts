@@ -1,11 +1,13 @@
 import { join } from 'node:path'
-import type { ContextCategory, ContextSample } from './protocol'
+import type { ContextCategory, ContextReport, ContextSample } from './protocol'
 import { isRecord, tokenCount } from './transcript'
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
 export type ContextRow = Record<string, unknown>
 const positive = (value: unknown) => tokenCount(value) || null
+const modelName = (value: unknown) =>
+  typeof value === 'string' && value && value !== 'unknown' ? value.slice(0, 160) : null
 
 function parseCategories(raw: unknown): ContextCategory[] {
   if (typeof raw !== 'string' || raw.length > 32_768) return []
@@ -20,15 +22,27 @@ function parseCategories(raw: unknown): ContextCategory[] {
   })
 }
 
+function parseReport(row: ContextRow): ContextReport | null {
+  const capturedAt = positive(row.capturedAt)
+  const usedTokens = tokenCount(row.usedTokens)
+  const categories = parseCategories(row.categories)
+  if (!capturedAt || usedTokens === null || !categories.length) return null
+  return {
+    usedTokens, windowTokens: positive(row.reportWindow), model: modelName(row.model),
+    capturedAt, categories
+  }
+}
+
 /** Rows are ordered newest first. The two context facts can arrive separately. */
 export function contextFromRows(rows: ContextRow[]): ContextSample | null {
-  const latest = rows.find((row) => row.usedKind !== null && row.usedKind !== undefined)
+  const latestIndex = rows.findIndex((row) => row.usedKind !== null && row.usedKind !== undefined)
+  const latest = latestIndex >= 0 ? rows[latestIndex] : undefined
   const window = rows.find((row) => row.windowTokens !== null && row.windowTokens !== undefined)
   if (!latest) return null
   const capturedAt = positive(latest.capturedAt)
   if (!capturedAt) return null
   if (latest.usedKind === 'unknown') return { kind: 'unknown', capturedAt }
-  const model = typeof latest.model === 'string' && latest.model && latest.model !== 'unknown' ? latest.model.slice(0, 160) : null
+  const model = modelName(latest.model)
   if (latest.usedKind === 'report') {
     const usedTokens = tokenCount(latest.usedTokens)
     const categories = parseCategories(latest.categories)
@@ -43,7 +57,19 @@ export function contextFromRows(rows: ContextRow[]): ContextSample | null {
     const write = tokenCount(latest.cacheWrite)
     if (input === null || read === null || write === null) return null
     const usedTokens = tokenCount(input + read + write)
-    return usedTokens === null ? null : { kind: 'estimate', usedTokens, windowTokens: positive(window?.windowTokens), model, capturedAt }
+    if (usedTokens === null) return null
+    // A running turn can carry an estimate after the last completed report. Keep
+    // that report's categories for the breakdown, labelled by its own timestamp.
+    let report: ContextReport | null = null
+    for (const row of rows.slice(latestIndex + 1)) {
+      if (row.usedKind !== 'report') continue
+      report = parseReport(row)
+      if (report) break
+    }
+    return {
+      kind: 'estimate', usedTokens, windowTokens: positive(window?.windowTokens), model, capturedAt,
+      ...(report ? { report } : {})
+    }
   }
   return null
 }

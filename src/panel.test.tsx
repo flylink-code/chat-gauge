@@ -28,6 +28,26 @@ test('shows data received from the worker, then removes stale values', async () 
   } finally { await view.unmount() }
 })
 
+test('keeps the previous report breakdown while a Claude turn is running', async () => {
+  const view = await mount(panel, { host: mockHost({ requests: { 'gauge.get': () => detailed } }) })
+  try {
+    const categories = detailed.context?.kind === 'report' ? detailed.context.categories ?? [] : []
+    await view.post('gauge.changed', {
+      ...detailed,
+      sample: { ...detailed.sample!, completedAt: 1760000002000 },
+      context: {
+        kind: 'estimate', usedTokens: 95_000, windowTokens: 100_000, model: null, capturedAt: 1760000002000,
+        report: { usedTokens: 93_911, windowTokens: 100_000, model: 'gateway/example', capturedAt: 1760000000000, categories }
+      }
+    })
+    const tree = JSON.stringify(view.tree())
+    assert.ok(tree.includes('上次报告'))
+    assert.ok(tree.includes('1 · Messages'))
+    assert.equal(view.find({ text: '没有分类明细' }), null)
+    assert.deepEqual(view.errors, [])
+  } finally { await view.unmount() }
+})
+
 test('shows cache and breakdown only when supplied for the selected chat', async () => {
   const view = await mount(panel, { host: mockHost({ requests: { 'gauge.get': () => detailed } }) })
   try {

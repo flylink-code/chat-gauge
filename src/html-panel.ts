@@ -177,7 +177,7 @@ function paint() {
     const hasCategories = Boolean(context && context.kind !== 'unknown' && categories?.length)
     const isMapAgent = chat.agent === 'claude' || chat.agent === 'codex' || agy
     const mapWindowTokens = hasCategories && context && context.kind !== 'unknown'
-      ? (m.breakdown ? context.windowTokens : m.window)
+      ? (m.breakdown ? (m.breakdown.windowTokens ?? context.windowTokens) : m.window)
       : null
     const mapCategories = hasCategories && categories && context && context.kind !== 'unknown'
       ? (!m.breakdown && mapWindowTokens && mapWindowTokens > context.usedTokens
@@ -185,7 +185,8 @@ function paint() {
         : categories)
       : null
     const mapBreakdown = hasCategories && isMapAgent && mapCategories && context && context.kind !== 'unknown'
-      ? { at: context.capturedAt, categories: mapCategories, usedTokens: context.usedTokens, windowTokens: mapWindowTokens }
+      ? { at: m.breakdown ? m.breakdown.at : context.capturedAt, categories: mapCategories,
+          usedTokens: m.breakdown ? m.breakdown.usedTokens : context.usedTokens, windowTokens: mapWindowTokens }
       : null
     const mapSummary = mapBreakdown ? analyzeBreakdown(mapBreakdown) : null
     const breakdownMatches = Boolean(

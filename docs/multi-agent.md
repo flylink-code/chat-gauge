@@ -25,6 +25,6 @@
 
 **Antigravity 构成估算**。优先读同一会话的 `transcript_full.jsonl`，缺失时尝试单文件日志。全量分析限 32 MiB，步骤编号须从 0 连续到本轮末次模型调用。上下文采样须在本轮内，总量须与末次调用的输入加输出相等。按最近一个完成的 `CHECKPOINT` 或会话起点统计文本，每 4 个 UTF-8 字节约 1 token。差额列为未分类，超出总量则等比缩放。检查点仅用作估算起点。并行工具的返回内容无法可靠归属，排行按调用次数排序，仅估算参数。思考文本占用与计费用量分别展示。
 
-**展示**。顶部上下文卡片统一承载用量进度条与可折叠的构成区：有匹配分类构成时进度条按分类配色分段，默认收起树图与图例以优先露出缓存与吞吐指标，点击进度条或卡片内标题行就地展开；展开后默认仅画已占用分类、支持点击色块缩放，报告一致时可切换整个窗口。预留、剩余与按需加载分别列出，旧报告注明时间。缓存命中率只用明确报告的缓存读取数 / 全部输入。
+**展示**。顶部上下文卡片统一承载用量进度条与可折叠的构成区：有匹配分类构成时进度条按分类配色分段，默认收起树图与图例以优先露出缓存与吞吐指标，点击进度条或卡片内标题行就地展开；展开后默认仅画已占用分类、支持点击色块缩放，报告一致时可切换整个窗口。运行中轮次只有估算时沿用最近一份完整报告的分类构成并标注上次报告时间，树图按该报告自身的用量与窗口绘制。预留、剩余与按需加载分别列出，旧报告注明时间。缓存命中率只用明确报告的缓存读取数 / 全部输入。
 
 来源：[Orca 上下文类型](https://github.com/stablyai/orca/blob/v1.4.274/src/shared/agent-session/conversation-context/agent-session-context-usage.ts)、[ACP 窗口快照](https://github.com/stablyai/orca/blob/v1.4.274/src/main/acp/timeline/acp-context-usage.ts)、[整轮计时](https://github.com/stablyai/orca/blob/v1.4.274/src/shared/agent-session/view/structured-agent-session-turn-timing.ts)。这些本机存储不是稳定的公开 API，更新 Orca 或 Agent 后需复测。

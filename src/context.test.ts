@@ -26,6 +26,31 @@ test('does not display missing throughput or replace a fresh estimate with an ol
   assert.equal(metrics({ ...fresh, context: { kind: 'unknown', capturedAt: 3100 } }).used, null)
 })
 
+test('keeps the last report as breakdown data under a newer running-turn estimate', () => {
+  const withCategories = { usedKind: 'report', capturedAt: 1000, usedTokens: 120, reportWindow: 1000, windowTokens: 1000,
+    model: 'gateway/example', categories: JSON.stringify([{ name: 'Messages', tokens: 100 }]) }
+  const withoutCategories = { ...withCategories, usedKind: 'report', capturedAt: 1100, categories: '[]' }
+  const estimate = { usedKind: 'estimate', capturedAt: 2000, input: 130, cacheRead: 0, cacheWrite: 0 }
+  assert.deepEqual(contextFromRows([estimate, withoutCategories, withCategories]), {
+    kind: 'estimate', usedTokens: 130, windowTokens: 1000, model: null, capturedAt: 2000,
+    report: {
+      usedTokens: 120, windowTokens: 1000, model: 'gateway/example', capturedAt: 1000,
+      categories: [{ name: 'Messages', tokens: 100 }]
+    }
+  })
+  const context = contextFromRows([estimate, withCategories])!
+  const sample = { model: 'gateway/example', completedAt: 3000, inputTokens: 120, outputTokens: 10, durationMs: null }
+  const snapshot: Snapshot = { ...emptySnapshot, phase: 'ready', context, sample }
+  const m = metrics(snapshot)
+  assert.equal(m.used, 130)
+  assert.deepEqual(m.breakdown, {
+    at: 1000, usedTokens: 120, windowTokens: 1000,
+    categories: [{ name: 'Messages', tokens: 100 }]
+  })
+  assert.equal(metrics({ ...snapshot, sample: { ...sample, model: 'other' } }).breakdown, null)
+  assert.equal(metrics({ ...snapshot, sample: null }).breakdown?.at, 1000)
+})
+
 test('queries only visible facts in the active epoch and after the newest clear', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'chat-gauge-context-'))
   try {

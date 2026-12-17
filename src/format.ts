@@ -36,9 +36,15 @@ export function metrics(snapshot: Snapshot) {
   const timed = snapshot.providerRate ?? sample
   const rate = timed?.durationMs ? `≈${(timed.outputTokens * 1000 / timed.durationMs).toFixed(1)} tok/s` : null
   const rateNote = snapshot.providerRate ? rateCopy[snapshot.locale][snapshot.providerRate.scope] : messages(snapshot.locale).lastRequest
-  const breakdown = native?.kind === 'report' && native.categories?.length && (useNative || (native.model && native.model === sample?.model))
-    ? { at: native.capturedAt, categories: [...native.categories].sort((a, b) =>
-      Number(!!a.deferred) - Number(!!b.deferred) || b.tokens - a.tokens) }
+  const prior = native?.kind === 'estimate' ? native.report : undefined
+  const report = native?.kind === 'report' ? native : prior
+  const reportMatches = report && (native?.kind === 'report'
+    ? useNative || !!(report.model && report.model === sample?.model)
+    : !sample || !!(report.model && report.model === sample?.model))
+  const breakdown = reportMatches && report.categories?.length
+    ? { at: report.capturedAt, usedTokens: report.usedTokens, windowTokens: report.windowTokens,
+        categories: [...report.categories].sort((a, b) =>
+          Number(!!a.deferred) - Number(!!b.deferred) || b.tokens - a.tokens) }
     : null
   return { used, percent, rate, rateNote, decode, tone, window, free, cache, breakdown, contextEstimated: useNative ? native.kind === 'estimate' : used !== null,
     contextAt: useNative ? native.capturedAt : used !== null ? sample?.completedAt ?? null : null } as const

@@ -10,9 +10,17 @@ export type ContextAnalysis = {
   compactions: { before: number | null; after: number | null; at: number | null }[]
   scaled: boolean
 }
+export type ContextReport = {
+  usedTokens: number
+  windowTokens: number | null
+  model: string | null
+  capturedAt: number
+  categories: ContextCategory[]
+}
 export type ContextSample =
   | { kind: 'unknown'; capturedAt: number }
-  | { kind: 'report' | 'estimate'; usedTokens: number; windowTokens: number | null; model: string | null; capturedAt: number; categories?: ContextCategory[] }
+  | { kind: 'report'; usedTokens: number; windowTokens: number | null; model: string | null; capturedAt: number; categories?: ContextCategory[] }
+  | { kind: 'estimate'; usedTokens: number; windowTokens: number | null; model: string | null; capturedAt: number; report?: ContextReport }
 export type Sample = {
   model: string
   completedAt: number
