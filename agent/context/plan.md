@@ -7,10 +7,11 @@ updated: 2026-12-16
 
 ## 当前目标
 
-`v0.4.4` 基于 `v0.4.3`，同步更新插件商店浅/深色展示图以及中英文介绍文档（统一上下文卡片、树图缩放与 Antigravity 隔离目录说明）。
+`v0.4.5` 基于 `v0.4.4`，修复 Claude 会话运行中轮次写入估算上下文事实时丢失最近报告分类构成的问题。
 
 ## 最近一次验证
 
+- 2026-12-17，Windows x64，Node 24，Orca 桌面版。`npm run typecheck`、`npm test`（112 项）、`npm run check`、`orca plugin validate . --json` 通过；`node scripts/check-panel.mjs --scenario detailed,missing,codex,antigravity,agy-stale,no-context,empty --no-screenshots` 通过 63 组检查；真实窗口加载开发版 `local.chat-gauge` 并抓取 Claude 运行中会话，确认显示「上次报告」与分类构成。
 - 2026-12-16，Windows x64，Node 24，Orca 桌面版。`npm run typecheck`、`npm test`（110 项）、`npm run check`、`orca plugin validate . --json` 通过；`node scripts/check-panel.mjs --scenario detailed,missing,codex,antigravity,agy-stale,no-context,empty --no-screenshots` 通过 63 组检查；只读复测本机 66 条 Antigravity 记录（40 条匹配速率、36 条匹配解码速度、30 条匹配上下文分类明细），真实窗口加载 `local.chat-gauge` 验收通过。
 - 2026-12-15，Windows x64，Node 24，Orca 1.4.309。发布前 `npm run typecheck`、`npm test`（107 项）、`npm run check`、`orca plugin validate . --json` 通过；`node scripts/check-panel.mjs --scenario detailed,missing,codex,antigravity,agy-stale,no-context,empty --no-screenshots` 通过 63 组检查。
 - 2026-12-14，Windows x64，Node 24，Orca 1.4.309。`npm run typecheck`、`npm test`（107 项）、`npm run check`、`orca plugin validate . --json` 通过。
@@ -27,7 +28,8 @@ updated: 2026-12-16
 
 ## 发布记录
 
-- `v0.4.4`（2026-12-16）更新插件商店浅/深色展示图，并同步中英文 README 与支持矩阵说明。
+- `v0.4.5`（2026-12-17）修复 Claude 运行中轮次保留最近报告的分类构成并标注上次报告时间。
+- `v0.4.4`（`aa223ae`，2026-12-16）更新插件商店浅/深色展示图，并同步中英文 README 与支持矩阵说明。
 - `v0.4.3`（`cf1e1ad`，2026-12-16）合并双上下文进度条为顶部统一上下文卡片（默认收起构成树图），并适配新版 Orca 的 Antigravity 隔离会话目录与恢复轮次启动延迟。
 - `v0.4.2`（`b16adea`，2026-12-15）发布上下文构成折叠与色块缩放。
 - `v0.4.1`（2026-12-15）发布 Antigravity 用量、首 token 延迟与缓存命中率、上下文分类估算、工具调用排行和逐调用计时匹配修正。
