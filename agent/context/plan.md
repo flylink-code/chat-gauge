@@ -1,15 +1,17 @@
 ---
 status: active
-updated: 2026-12-16
+updated: 2026-12-21
 ---
 
 # 计划与进度
 
 ## 当前目标
 
-`v0.4.5` 基于 `v0.4.4`，修复 Claude 会话运行中轮次写入估算上下文事实时丢失最近报告分类构成的问题。
+`v0.4.6` 基于 `v0.4.5`，修复展开「上下文构成」后面板在临界尺寸下持续闪烁的问题。
 
 ## 最近一次验证
+
+- 2026-12-21，Windows x64，Node 24。`781f586` 修复前在 482px 视口复现图表宽度逐帧交替，修复后临界尺寸回归、63 组面板检查和 112 项单元测试通过，用户确认实机不再闪烁。
 
 - 2026-12-17，Windows x64，Node 24，Orca 桌面版。`npm run typecheck`、`npm test`（112 项）、`npm run check`、`orca plugin validate . --json` 通过；`node scripts/check-panel.mjs --scenario detailed,missing,codex,antigravity,agy-stale,no-context,empty --no-screenshots` 通过 63 组检查；真实窗口加载开发版 `local.chat-gauge` 并抓取 Claude 运行中会话，确认显示「上次报告」与分类构成。
 - 2026-12-16，Windows x64，Node 24，Orca 桌面版。`npm run typecheck`、`npm test`（110 项）、`npm run check`、`orca plugin validate . --json` 通过；`node scripts/check-panel.mjs --scenario detailed,missing,codex,antigravity,agy-stale,no-context,empty --no-screenshots` 通过 63 组检查；只读复测本机 66 条 Antigravity 记录（40 条匹配速率、36 条匹配解码速度、30 条匹配上下文分类明细），真实窗口加载 `local.chat-gauge` 验收通过。
@@ -27,6 +29,8 @@ updated: 2026-12-16
 - 只读复测 5 个本机 Codex 会话，3 个有宿主成功轮次，3 个均经 `providerRate` 返回五项新增字段，另外 2 个缺少可用宿主轮次。逐响应解码时长缺少可靠来源，见 `agent/context/research/codex-usage.md`。
 
 ## 发布记录
+
+- `v0.4.6`（2026-12-21）为垂直滚动条预留空间，修复上下文构成闪烁，并增加逐帧宽度回归检查。
 
 - `v0.4.5`（2026-12-17）修复 Claude 运行中轮次保留最近报告的分类构成并标注上次报告时间。
 - `v0.4.4`（`aa223ae`，2026-12-16）更新插件商店浅/深色展示图，并同步中英文 README 与支持矩阵说明。
