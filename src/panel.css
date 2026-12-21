@@ -1,3 +1,5 @@
+/* Keep the width-dependent map height stable when vertical overflow changes. */
+html {scrollbar-gutter:stable}
 :root {color-scheme:light;--bg0:#fcfcfb;--bg1:#f5f5f3;--fg0:#171816;--fg1:#595a56;--edge:#d7d8d3;--blue:#256abf;--track:#dedfd9;--green:#24623d;--amber:#875600;--red:#ac322f}
 :root.dark {color-scheme:dark;--bg0:#1a1a19;--bg1:#242523;--fg0:#f2f1ed;--fg1:#c1c1b8;--edge:#44453f;--blue:#65a8f2;--track:#3c3d39;--green:#82cb9b;--amber:#f7bb50;--red:#ff8985}
 @media(prefers-color-scheme:dark){:root:not(.light):not(.dark){color-scheme:dark;--bg0:#1a1a19;--bg1:#242523;--fg0:#f2f1ed;--fg1:#c1c1b8;--edge:#44453f;--blue:#65a8f2;--track:#3c3d39;--green:#82cb9b;--amber:#f7bb50;--red:#ff8985}}

@@ -533,7 +533,6 @@ async function launchBrowser(browserPath) {
   const args = [
     '--headless=new',
     '--disable-gpu',
-    '--hide-scrollbars',
     '--force-device-scale-factor=1',
     '--no-first-run',
     '--no-default-browser-check',
@@ -1031,6 +1030,8 @@ async function main() {
     browser = await launchBrowser(browserPath)
     cdp = await connectPage(browser, httpPort, panelUrlPath, opts.widths[0], opts.height)
 
+    await cdp.send('Emulation.setScrollbarsHidden', { hidden: true })
+    let checkedScrollbar = false
     const themes = [...opts.themes]
     if (opts.auto) themes.push('auto')
     const cases = []
@@ -1115,6 +1116,31 @@ async function main() {
         if (opts.screenshots && (width === 320 || width === 360) && (theme === 'light' || theme === 'dark')) {
           const shot = await cdp.send('Page.captureScreenshot', { format: 'png', fromSurface: true, captureBeyondViewport: false })
           await fsp.writeFile(path.join(OUT_DIR, `${scenario}-${theme}-${width}-expanded.png`), Buffer.from(shot.data, 'base64'))
+        }
+        if (!checkedScrollbar && mapInteraction.expanded.tiles) {
+          // Place the viewport just below the expanded content height. A classic
+          // scrollbar can shrink the plot enough to remove its own overflow.
+          const resize = (width, height) => cdp.send('Emulation.setDeviceMetricsOverride', {
+            width, height, deviceScaleFactor: opts.scale, mobile: false, screenWidth: width, screenHeight: height
+          })
+          await cdp.send('Emulation.setScrollbarsHidden', { hidden: false })
+          await resize(482, 2400)
+          await delay(150)
+          const fullHeight = await evaluate(cdp, `document.querySelector('main').offsetHeight`)
+          await resize(482, fullHeight - 3)
+          const widths = await evaluate(cdp, `(async () => {
+            const plot = document.querySelector('.cg-plot');
+            const samples = [];
+            for (let i = 0; i < 16; i++) {
+              await new Promise(requestAnimationFrame);
+              samples.push(plot.clientWidth);
+            }
+            return samples;
+          })()`, true)
+          if (new Set(widths.slice(-8)).size !== 1) throw new Error(`Unstable expanded map widths: ${widths}`)
+          await cdp.send('Emulation.setScrollbarsHidden', { hidden: true })
+          await resize(width, opts.height)
+          checkedScrollbar = true
         }
         mapInteraction.collapsedAfter = await evaluate(cdp, `(async () => {
           const wait = () => new Promise((r) => setTimeout(r, 140));
